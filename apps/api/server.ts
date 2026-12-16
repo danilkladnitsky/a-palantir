@@ -1,0 +1,448 @@
+import {
+  createServer,
+  type ServerResponse,
+  type IncomingMessage,
+} from "node:http";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+import { Repository } from "./repository";
+import type { Storage } from "./storage";
+import {
+  HttpError,
+  validateBatch,
+  type RecordedEvent,
+} from "../../packages/protocol/index";
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+export function createApi<R extends Storage = Repository>(
+  options: {
+    path?: string;
+    secret?: string;
+    repository?: R;
+    cloud?: boolean;
+  } = {},
+) {
+  const repo = (options.repository ??
+    new Repository(
+      options.path ?? process.env.SQLITE_PATH ?? resolve("data/replay.sqlite"),
+    )) as R;
+  const secret =
+    options.secret ??
+    (process.env.ADMIN_SECRET || randomBytes(18).toString("base64url"));
+  if (!options.secret && !process.env.ADMIN_SECRET)
+    console.log("Local administrator password (this run only):", secret);
+  const subscribers = new Map<string, Set<ServerResponse>>();
+  const readRequests = new WeakMap<ServerResponse, IncomingMessage>();
+  async function broadcast(id: string, type: string, data: any, seq?: number) {
+    for (const res of subscribers.get(id) ?? []) {
+      try {
+        await admin(readRequests.get(res)!);
+      } catch {
+        res.end();
+        continue;
+      }
+      if (res.writableLength > 4 * 1024 * 1024) {
+        res.end();
+        continue;
+      }
+      res.write(
+        `${seq ? "id: " + seq + "\n" : ""}event: ${type}\ndata: ${JSON.stringify(data)}\n\n`,
+      );
+      if (type === "end") res.end();
+    }
+  }
+  async function admin(req: IncomingMessage) {
+    const token = /replay_admin=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
+    if (!token || (await repo.adminExpires(hash(token))) < Date.now())
+      throw new HttpError(401, "Administrator sign-in required");
+  }
+  async function writer(req: IncomingMessage, id: string) {
+    const row = await repo.raw(id);
+    if (!row) throw new HttpError(404, "Session not found");
+    if (
+      row.write_hash !==
+      hash(req.headers.authorization?.replace(/^Bearer /, "") ?? "")
+    )
+      throw new HttpError(403, "Writer denied");
+  }
+  function json(
+    req: IncomingMessage,
+    res: ServerResponse,
+    status: number,
+    data: any,
+  ) {
+    let body = Buffer.from(JSON.stringify(data));
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    if (
+      body.length > 1024 &&
+      req.headers["accept-encoding"]?.includes("gzip")
+    ) {
+      body = gzipSync(body);
+      res.setHeader("Content-Encoding", "gzip");
+    }
+    res.writeHead(status);
+    res.end(body);
+  }
+  async function read(req: IncomingMessage) {
+    if ((req as any).body !== undefined) {
+      const body = (req as any).body;
+      if (Buffer.byteLength(JSON.stringify(body)) > 4 * 1024 * 1024)
+        throw new HttpError(413, "Batch exceeds 4 MiB");
+      return typeof body === "string" ? JSON.parse(body) : body;
+    }
+    const chunks: Buffer[] = [];
+    let length = 0;
+    for await (const c of req) {
+      length += c.length;
+      if (length > 4 * 1024 * 1024)
+        throw new HttpError(413, "Batch exceeds 4 MiB");
+      chunks.push(c);
+    }
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString() || "{}");
+    } catch {
+      throw new HttpError(400, "Invalid JSON");
+    }
+  }
+  const handler = async (req: IncomingMessage, res: ServerResponse) => {
+    try {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const path = url.pathname;
+      const method = req.method;
+      if (
+        req.headers.origin &&
+        ![
+          "http://localhost:5173",
+          "http://127.0.0.1:5173",
+          "http://localhost:3000",
+          "http://127.0.0.1:3000",
+          "https://" + req.headers.host,
+          process.env.APP_ORIGIN,
+        ].includes(req.headers.origin)
+      )
+        throw new HttpError(403, "Origin denied");
+      if (!path.startsWith("/api/"))
+        throw new HttpError(404, "API endpoint not found");
+      if (path === "/api/health") return json(req, res, 200, { ok: true });
+      if (path === "/api/admin/login" && method === "POST") {
+        const b = await read(req);
+        if (
+          typeof b.secret !== "string" ||
+          !timingSafeEqual(
+            Buffer.from(hash(b.secret)),
+            Buffer.from(hash(secret)),
+          )
+        )
+          throw new HttpError(401, "Неверный пароль");
+        const token = randomBytes(32).toString("base64url");
+        await repo.createAdmin(hash(token), Date.now() + 8 * 3600000);
+        res.setHeader(
+          "Set-Cookie",
+          `replay_admin=${token}; ${options.cloud ? "Secure; " : ""}HttpOnly; SameSite=Strict; Path=/api; Max-Age=28800`,
+        );
+        return json(req, res, 200, { ok: true });
+      }
+      if (path === "/api/admin/logout" && method === "POST") {
+        const token = /replay_admin=([^;]+)/.exec(
+          req.headers.cookie ?? "",
+        )?.[1];
+        if (token) await repo.deleteAdmin(hash(token));
+        res.setHeader(
+          "Set-Cookie",
+          "replay_admin=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0",
+        );
+        return json(req, res, 200, { ok: true });
+      }
+      if (path === "/api/demo/action" && method === "POST") {
+        const b = await read(req);
+        await new Promise((r) =>
+          setTimeout(r, Math.min(5000, Math.max(0, Number(b.delay) || 600))),
+        );
+        return json(req, res, b.fail ? 500 : 200, {
+          ok: !b.fail,
+          code: b.fail ? "DEMO_ERROR" : "OK",
+          message: b.fail
+            ? "Не удалось выполнить действие. Попробуйте ещё раз."
+            : "Действие успешно выполнено",
+        });
+      }
+      if (path === "/api/sessions" && method === "POST") {
+        const b = await read(req);
+        const token = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
+        if (
+          !/^[0-9a-f-]{36}$/i.test(b.id) ||
+          !Number.isSafeInteger(b.startedAtMs) ||
+          b.startedAtMs < 0 ||
+          token.length < 32
+        )
+          throw new HttpError(400, "Invalid session");
+        const s = await repo.create(b.id, b.startedAtMs, hash(token));
+        return json(req, res, 200, {
+          id: s.id,
+          lastSeq: s.lastSeq,
+          durationMs: s.durationMs,
+          endedAtMs: s.endedAtMs,
+        });
+      }
+      if (path === "/api/sessions" && method === "GET") {
+        await admin(req);
+        const limit = Number(url.searchParams.get("limit") ?? 50);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+          throw new HttpError(400, "Invalid limit");
+        return json(
+          req,
+          res,
+          200,
+          await repo.all(limit, url.searchParams.get("cursor") ?? undefined),
+        );
+      }
+      const match =
+        /^\/api\/sessions\/([0-9a-f-]{36})(?:\/(events|heartbeat|end|chunk|live|network))?$/.exec(
+          path,
+        );
+      if (!match) throw new HttpError(404, "API endpoint not found");
+      const [, id, action] = match;
+      if (method === "POST") {
+        await writer(req, id);
+        const b = await read(req);
+        if (action === "events") {
+          const result = await repo.append(id, validateBatch(b));
+          if (result.events.length)
+            await broadcast(
+              id,
+              "events",
+              result.events,
+              result.events.at(-1)!.seq,
+            );
+          return json(req, res, 200, {
+            lastSeq: result.session.lastSeq,
+            durationMs: result.session.durationMs,
+          });
+        }
+        if (action === "heartbeat") {
+          await repo.touch(id);
+          return json(req, res, 200, { ok: true });
+        }
+        if (action === "end") {
+          if (!Number.isSafeInteger(b.durationMs) || b.durationMs < 0)
+            throw new HttpError(400, "Invalid duration");
+          const s = await repo.end(id, b.durationMs);
+          await broadcast(id, "end", s, s.lastSeq);
+          return json(req, res, 200, s);
+        }
+      }
+      if (method !== "GET") throw new HttpError(405, "Method not allowed");
+      await admin(req);
+      const s = await repo.session(id);
+      if (!action)
+        return json(req, res, 200, {
+          ...s,
+          checkpoints: await repo.checkpoints(id),
+        });
+      const intParam = (name: string, fallback?: number) => {
+        const raw = url.searchParams.get(name);
+        if (raw === null) return fallback;
+        const n = Number(raw);
+        if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n))
+          throw new HttpError(400, "Invalid " + name);
+        return n;
+      };
+      if (action === "chunk") {
+        const chunk = await repo.chunk(
+          id,
+          intParam("atMs", 0)!,
+          intParam("afterSeq"),
+          intParam("throughSeq"),
+        );
+        if (!chunk) {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        return json(req, res, 200, chunk);
+      }
+      if (action === "network") {
+        const at = intParam("atMs", s.durationMs)!;
+        if (at > s.durationMs) throw new HttpError(416, "Beyond session");
+        const after = intParam("afterSeq", 0)!;
+        const rows = (await repo.events(id, after + 1, s.lastSeq)).filter(
+          (e) => e.kind.startsWith("request_") && e.tMs <= at,
+        );
+        const events = rows.slice(0, 500);
+        return json(req, res, 200, {
+          events,
+          nextAfterSeq: rows.length > 500 ? events.at(-1)!.seq : null,
+        });
+      }
+      if (options.cloud && action === "live") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        });
+        res.flushHeaders();
+        let closed = false,
+          ready = false,
+          readySent = false,
+          through = 0;
+        res.on("close", () => (closed = true));
+        const send = (type: string, data: any, seq?: number) => {
+          if (closed) return;
+          if (res.writableLength > 4 * 1024 * 1024) {
+            res.end();
+            closed = true;
+            return;
+          }
+          res.write(
+            `${seq ? "id: " + seq + "\n" : ""}event: ${type}\ndata: ${JSON.stringify(data)}\n\n`,
+          );
+        };
+        const last = Number(req.headers["last-event-id"]);
+        if (Number.isSafeInteger(last) && last > 0 && last <= s.lastSeq) {
+          through = last;
+          ready = true;
+        }
+        const deadline = Date.now() + 240000;
+        while (!closed && Date.now() < deadline) {
+          await admin(req);
+          const current = await repo.session(id);
+          const boundary = current.lastSeq;
+          if (!ready) {
+            const points = await repo.checkpoints(id);
+            const cp = points.filter((p) => p.startSeq <= boundary).at(-1);
+            if (cp) {
+              const chunk = await repo.chunk(id, cp.tMs, undefined, boundary);
+              send("restore", { ...chunk, events: [] });
+              through = cp.startSeq - 1;
+              ready = true;
+            }
+          }
+          if (ready) {
+            if (boundary > through) {
+              const events = await repo.events(id, through + 1, boundary);
+              send("events", events, boundary);
+              through = boundary;
+            }
+            if (!readySent) {
+              send("ready", { throughSeq: through, tMs: current.durationMs });
+              readySent = true;
+            }
+          }
+          if (current.endedAtMs !== null) {
+            send("end", current, through);
+            break;
+          }
+          res.write(": heartbeat\n\n");
+          await new Promise((r) => setTimeout(r, 750));
+        }
+        res.end();
+        return;
+      }
+      if (action === "live") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        });
+        res.flushHeaders();
+        let set = subscribers.get(id);
+        if (!set) {
+          set = new Set();
+          subscribers.set(id, set);
+        }
+        set.add(res);
+        readRequests.set(res, req);
+        const send = (type: string, data: any, seq?: number) =>
+          res.write(
+            `${seq ? "id: " + seq + "\n" : ""}event: ${type}\ndata: ${JSON.stringify(data)}\n\n`,
+          );
+        const boundary = s.lastSeq;
+        const last = Number(req.headers["last-event-id"]);
+        const cp = (await repo.checkpoints(id)).at(-1);
+        if (last > 0 && last <= boundary) {
+          send("events", await repo.events(id, last + 1, boundary), boundary);
+          send("ready", { throughSeq: boundary, tMs: s.durationMs });
+        } else if (cp) {
+          send("restore", await repo.chunk(id, cp.tMs));
+          send(
+            "events",
+            await repo.events(id, cp.startSeq, boundary),
+            boundary,
+          );
+          send("ready", { throughSeq: boundary, tMs: s.durationMs });
+        } else {
+          const originalWrite = res.write.bind(res);
+          let first = true;
+          res.write = ((chunk: any, ...args: any[]) => {
+            const result = (originalWrite as any)(chunk, ...args);
+            if (first && typeof chunk === "string" && chunk.startsWith("id:")) {
+              first = false;
+              void (async () => {
+                const current = await repo.session(id);
+                send("ready", {
+                  throughSeq: current.lastSeq,
+                  tMs: current.durationMs,
+                });
+              })();
+            }
+            return result;
+          }) as any;
+        }
+        if (s.endedAtMs !== null) {
+          send("end", s, boundary);
+          res.end();
+        }
+        const timer = setInterval(async () => {
+          try {
+            await admin(req);
+          } catch {
+            res.end();
+            return;
+          }
+          res.write(": heartbeat\n\n");
+        }, 10000);
+        req.on("close", () => {
+          clearInterval(timer);
+          set!.delete(res);
+          if (!set!.size) subscribers.delete(id);
+        });
+        return;
+      }
+      throw new HttpError(404, "API endpoint not found");
+    } catch (error) {
+      const e =
+        error instanceof HttpError
+          ? error
+          : new HttpError(500, "Internal server error");
+      if (e.status === 500) console.error(error);
+      if (!res.headersSent)
+        json(req, res, e.status, { error: e.message, ...e.extra });
+      else res.end();
+    }
+  };
+  const server = createServer(handler);
+  return {
+    server,
+    handler,
+    repo,
+    close: async () => {
+      for (const set of subscribers.values()) for (const res of set) res.end();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      await repo.close();
+    },
+  };
+}
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  const { server } = createApi();
+  server.listen(Number(process.env.PORT ?? 3000), "127.0.0.1", () =>
+    console.log("API http://localhost:" + (process.env.PORT ?? 3000)),
+  );
+}

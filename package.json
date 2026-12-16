@@ -1,0 +1,45 @@
+{
+  "name": "alfa-session-replay",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/api",
+    "apps/frontend",
+    "packages/*"
+  ],
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "npm run sdk && concurrently -k -n api,web \"npm run dev -w @replay/api\" \"npm run dev -w @replay/frontend\"",
+    "sdk": "node scripts/build-sdk.mjs",
+    "build": "npm run sdk && tsc --noEmit && vite build --config apps/frontend/vite.config.ts",
+    "start": "concurrently -k \"npm run dev -w @replay/api\" \"node scripts/serve-dist.mjs\"",
+    "test": "tsx --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "test:dist": "npm run build && tsx scripts/verify-dist.ts",
+    "test:postgres": "tsx tests/postgres.integration.ts",
+    "db:test:prepare": "tsx scripts/prepare-test-db.ts",
+    "test:deploy": "tsx scripts/deploy-smoke.ts"
+  },
+  "dependencies": {
+    "@rrweb/record": "2.4.0",
+    "@rrweb/replay": "2.4.0",
+    "postgres": "3.4.8",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "react-router-dom": "7.18.8"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.57.0",
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.6",
+    "@types/react-dom": "19.2.3",
+    "concurrently": "9.2.5",
+    "esbuild": "0.27.0",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

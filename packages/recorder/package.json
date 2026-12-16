@@ -1,0 +1,5 @@
+{
+  "name": "@replay/recorder",
+  "private": true,
+  "type": "module"
+}

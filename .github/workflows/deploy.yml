@@ -1,0 +1,83 @@
+name: Deploy Supabase and Vercel
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: a-palantir-production
+  cancel-in-progress: false
+env:
+  VERCEL_ORG_ID: team_eWOiV8gYSB0As32JCdpoc80U
+  VERCEL_PROJECT_ID: prj_4AWaA9vHWY442ReI22HMkO052XBD
+  SUPABASE_PROJECT_REF: yhvvrogifydnpwmxgqya
+jobs:
+  release:
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Require deployment credentials
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node scripts/check-deploy-env.mjs
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Install pinned deployment CLIs
+        run: |
+          npm install --prefix "$RUNNER_TEMP/deploy-cli" --no-save --package-lock=false vercel@50.0.1 supabase@2.121.0
+          printf '%s\n' "$RUNNER_TEMP/deploy-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Verify and apply database migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          supabase link --project-ref "$SUPABASE_PROJECT_REF"
+          supabase db push --linked --dry-run
+          supabase db push --linked --yes
+          supabase db advisors --linked --type security --fail-on error
+      - name: Load Vercel production configuration
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=production --scope "$VERCEL_ORG_ID"
+      - name: Build the production artifact
+        run: vercel build --prod
+      - name: Stage the tested production artifact
+        id: stage
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          deployment=$(vercel deploy --prebuilt --prod --skip-domain --meta githubCommitSha="$RELEASE_SHA" --scope "$VERCEL_ORG_ID")
+          printf 'deployment=%s\n' "$deployment" >> "$GITHUB_OUTPUT"
+      - name: Verify deployment identity
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOYMENT_URL: ${{ steps.stage.outputs.deployment }}
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: node scripts/verify-deployment.mjs
+      - name: Browser smoke against the staged deployment
+        env:
+          BASE_URL: ${{ steps.stage.outputs.deployment }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: npm run test:deploy
+      - name: Promote only after verification
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOYMENT_URL: ${{ steps.stage.outputs.deployment }}
+        run: vercel promote "$DEPLOYMENT_URL" --yes --scope "$VERCEL_ORG_ID"

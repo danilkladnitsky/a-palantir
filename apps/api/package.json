@@ -1,0 +1,8 @@
+{
+  "name": "@replay/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx --env-file-if-exists=../../.env server.ts"
+  }
+}

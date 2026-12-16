@@ -1,0 +1,11 @@
+node_modules/
+dist/
+data/
+.env
+test-results/
+playwright-report/
+apps/frontend/public/recorder.js
+.env.*.local
+.vercel/
+supabase/.temp/
+supabase/.branches/
