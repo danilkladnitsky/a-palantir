@@ -40,7 +40,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Install pinned deployment CLIs
         run: |
-          npm install --prefix "$RUNNER_TEMP/deploy-cli" --no-save --package-lock=false vercel@50.0.1 supabase@2.121.0
+          npm install --prefix "$RUNNER_TEMP/deploy-cli" --no-save --package-lock=false vercel@69.2.0 supabase@2.121.0
           printf '%s\n' "$RUNNER_TEMP/deploy-cli/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Verify and apply database migrations
         env:

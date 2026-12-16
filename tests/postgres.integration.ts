@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { PostgresRepository } from "../apps/api/postgres-repository";
 import { createApi } from "../apps/api/server";
 import type { RecordedEvent } from "../packages/protocol/index";
-const url = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL;
+const url = process.env.TEST_DATABASE_URL;
 if (!url) throw new Error("TEST_DATABASE_URL is required");
 const repo = new PostgresRepository(url, {
     ssl: process.env.PGSSL !== "disable",

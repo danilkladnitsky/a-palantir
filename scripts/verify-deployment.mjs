@@ -18,8 +18,8 @@ if (!response.ok)
   throw new Error("Unable to verify Vercel deployment: " + response.status);
 const data = await response.json();
 if (
-  data.projectId !== VERCEL_PROJECT_ID ||
-  data.team?.id !== VERCEL_ORG_ID ||
+  (data.projectId ?? data.project?.id) !== VERCEL_PROJECT_ID ||
+  (data.ownerId ?? data.team?.id) !== VERCEL_ORG_ID ||
   data.target !== "production" ||
   data.url !== origin.hostname ||
   data.readyState !== "READY"

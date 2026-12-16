@@ -20,7 +20,7 @@ SSE в облаке читает committed seq из Postgres каждые 750 м
 
 В Production должны быть заданы **DATABASE_URL** и **ADMIN_SECRET**. `APP_ORIGIN` опционален. Никаких `VITE_DATABASE_URL`, `VITE_ADMIN_SECRET`, service-role ключей или токенов в frontend.
 
-Для текущего проекта сгенерированы отдельные runtime credentials. Они хранятся локально в игнорируемом `.env.deploy.local` с правами 0600 и не коммитятся. Пароль Supabase роли уже установлен. Владелец отдельно разрешил передачу этих значений; DATABASE_URL и ADMIN_SECRET настроены как encrypted Production env проекта a-palantir. Сборка Vercel завершилась READY. Браузерная проверка защищённого адреса ещё требует авторизованного доступа.
+Для текущего проекта сгенерированы отдельные runtime credentials. Они хранятся локально в игнорируемом `.env.deploy.local` с правами 0600 и не коммитятся. Пароль Supabase роли уже установлен. Владелец отдельно разрешил передачу этих значений; DATABASE_URL и ADMIN_SECRET настроены как encrypted Production env проекта a-palantir. Production Vercel прошёл реальную браузерную проверку на постоянном адресе https://a-palantir.vercel.app. Временные ссылки для обычного использования не нужны.
 
 ## GitHub Actions
 
@@ -28,7 +28,7 @@ SSE в облаке читает committed seq из Postgres каждые 750 м
 
 1. `npm ci`, типы и Vite build.
 2. SQLite/HTTP integration tests.
-3. Шесть Chromium E2E-сценариев.
+3. Семь Chromium E2E-сценариев.
 4. Проверка dist, SSE proxy и воспроизведение после реального рестарта API.
 5. Отдельный PostgreSQL 17 job: миграция, rollback/idempotency, cloud API и межпроцессная авторизация.
 
@@ -36,7 +36,7 @@ SSE в облаке читает committed seq из Postgres каждые 750 м
 
 ### Однократная настройка аккаунтов
 
-1. В Vercel установите GitHub integration для `danilkladnitsky/a-palantir`. API сейчас возвращает: “To link a GitHub repository, you need to install the GitHub integration first”. https://vercel.com/core2pixel-2558s-projects/a-palantir/settings/git
+1. При необходимости включите GitHub integration для `danilkladnitsky/a-palantir` в Vercel. Для подготовленного CLI release из Actions это не требуется: workflow использует точные project/team IDs и загружает собранный artifact.
 2. В GitHub создайте environment **production**, ограничьте deploy веткой `main`, назначьте required reviewers. Защитите main проверками CI.
 3. Добавьте secrets прямо в environment GitHub, не в чат и не в исходники:
 
@@ -71,8 +71,18 @@ Rollback: Vercel → Deployments → предыдущий проверенный
 
 ## Текущие ограничения
 
-- Сквозной production release и его browser smoke не завершены до разрешения передачи runtime secrets и настройки CI credentials.
-- Подтверждён реальный Supabase adapter и cloud API на независимых локальных процессах с удалённой БД. Это не заменяет smoke в Vercel.
+- Ручной production deploy и полный browser smoke прошли. Автоматический release из Actions остановлен проверкой отсутствующих CI secrets.
+- Проверены и Supabase adapter, и реальный Vercel runtime: Start, POST sessions/events, late Live, курсор, сеть, Stop, архив и privacy.
 - Облако расходует квоты Free/Hobby на БД, функции и SSE. Нагрузочное тестирование — P2.
 
 Документация: [Vercel Node runtime](https://vercel.com/docs/functions/runtimes/node-js), [Supabase pooler](https://supabase.com/docs/guides/database/connecting-to-postgres), [Supabase SSL](https://supabase.com/docs/guides/platform/ssl-enforcement).
+
+## Постоянные адреса
+
+Frontend: https://a-palantir.vercel.app/demo/
+
+Admin: https://a-palantir.vercel.app/admin/
+
+Backend: https://a-palantir.vercel.app/api/ (health: `/api/health`)
+
+Основной production alias доступен без временной share-ссылки; reader API защищён серверным входом. Preview/deployment protection не отключалась.

@@ -405,3 +405,72 @@ test("P1 delivery: lost ACK retries identical batch; pending requests survive ch
   ).toBeEnabled();
   await page.close();
 });
+
+test("technical visit without HTML renders an empty state without crashing rrweb", async ({
+  page,
+}) => {
+  const id = "00000000-0000-4000-8000-000000000007";
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const events = [
+    {
+      seq: 1,
+      tMs: 0,
+      kind: "rrweb",
+      event: {
+        type: 4,
+        timestamp: 1000,
+        data: { width: 1440, height: 900, href: "/demo/" },
+      },
+    },
+    {
+      seq: 2,
+      tMs: 0,
+      kind: "rrweb",
+      event: {
+        type: 2,
+        timestamp: 1000,
+        data: {
+          node: { type: 0, id: 1, childNodes: [] },
+          initialOffset: { top: 0, left: 0 },
+        },
+      },
+    },
+  ];
+  await page.route("**/api/sessions**", (route) => {
+    const url = new URL(route.request().url());
+    const data =
+      url.pathname === "/api/sessions"
+        ? { items: [], nextCursor: null }
+        : url.pathname.endsWith("/chunk")
+          ? {
+              startSeq: 1,
+              startMs: 0,
+              endSeqExclusive: null,
+              endMsExclusive: null,
+              throughSeq: 2,
+              sideState: { cursor: null, requests: [] },
+              events,
+              nextAfterSeq: null,
+            }
+          : {
+              id,
+              startedAtMs: 1000,
+              lastSeenAtMs: 1000,
+              endedAtMs: 2000,
+              lastSeq: 2,
+              durationMs: 1000,
+              status: "ended",
+              checkpoints: [{ startSeq: 1, tMs: 0 }],
+            };
+    return route.fulfill({ json: data });
+  });
+  await page.goto("/admin/sessions/" + id);
+  await expect(
+    page.getByText(/В этой записи нет снимка страницы/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Воспроизвести", exact: true }),
+  ).toBeDisabled();
+  expect(errors).toEqual([]);
+});

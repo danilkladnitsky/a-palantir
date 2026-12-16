@@ -325,6 +325,7 @@ function Viewer() {
   const [search, setSearch] = useSearchParams();
   const [session, setSession] = useState<Session | null>(null),
     [error, setError] = useState(""),
+    [emptyReason, setEmptyReason] = useState(""),
     [loading, setLoading] = useState(true),
     [live, setLive] = useState(false),
     [connection, setConnection] = useState("Подключение…"),
@@ -382,7 +383,22 @@ function Viewer() {
     if (!root.current) return;
     destroy();
     const rr = normalized(events, s.startedAtMs);
-    if (rr.length < 2) return;
+    setEmptyReason("");
+    const hasPage = rr.some(
+      (event) =>
+        event.type === 2 &&
+        event.data?.node?.childNodes?.some(
+          (node: any) =>
+            node.tagName === "html" &&
+            node.childNodes?.some((child: any) => child.tagName === "body"),
+        ),
+    );
+    if (rr.length < 2 || !hasPage) {
+      setEmptyReason(
+        "В этой записи нет снимка страницы. Это технический визит; создайте новую запись из демо.",
+      );
+      return;
+    }
     const meta = rr.find((e) => e.type === 4);
     if (meta) setViewport({ width: meta.data.width, height: meta.data.height });
     const p = new Replayer(rr as any, {
@@ -765,14 +781,14 @@ function Viewer() {
             )}
             {!loading && !player.current && (
               <div className="player-loading">
-                В сессии пока нет полного снимка
+                {emptyReason || "В сессии пока нет полного снимка"}
               </div>
             )}
           </div>
           <div className="player-controls">
             <button
               className="play"
-              disabled={live || loading || !session?.lastSeq}
+              disabled={live || loading || !session?.lastSeq || !player.current}
               onClick={() => {
                 const next = !playingRef.current;
                 playingRef.current = next;
@@ -962,7 +978,7 @@ function App() {
           </a>
         </nav>
         <div className="local-tag">
-          <i /> Локальный стенд
+          <i /> Демонстрационный стенд
         </div>
         <button
           className="logout"
@@ -981,7 +997,7 @@ function App() {
       </Routes>
       <footer className="admin-footer">
         SESSION REPLAY MVP{" "}
-        <span>Синтетические данные · SQLite · rrweb 2.4.0</span>
+        <span>Синтетические данные · защищённый просмотр</span>
       </footer>
     </div>
   );

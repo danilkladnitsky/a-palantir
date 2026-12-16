@@ -1,9 +1,9 @@
 import { chromium, expect, type BrowserContext } from "@playwright/test";
 import assert from "node:assert/strict";
-const access = process.env.ACCESS_URL,
+const access = process.env.BASE_URL ?? process.env.ACCESS_URL,
   secret = process.env.ADMIN_SECRET;
 if (!access || !secret)
-  throw new Error("ACCESS_URL and ADMIN_SECRET are required");
+  throw new Error("BASE_URL and ADMIN_SECRET are required");
 const origin = new URL(access);
 if (origin.protocol !== "https:")
   throw new Error("Expected verified HTTPS deployment");
@@ -96,6 +96,17 @@ try {
   await expect(
     demo.getByRole("heading", { name: "История баллов" }),
   ).toBeVisible();
+  if (process.env.DIAGNOSTIC_SESSION_ID) {
+    await admin.goto(
+      base + "/admin/sessions/" + process.env.DIAGNOSTIC_SESSION_ID,
+    );
+    await expect(
+      admin.getByText(/В этой записи нет снимка страницы/),
+    ).toBeVisible();
+    await expect(
+      admin.getByRole("button", { name: "Воспроизвести", exact: true }),
+    ).toBeDisabled();
+  }
   assert.deepEqual(errors, []);
   console.log(
     "PASS Vercel + Supabase: auth, late Live, mutations, cursor, network, Stop, archived replay after reload, nested routes, asset 404 and privacy. UUID:",
