@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createApi } from "../apps/api/server";
-import { PostgresRepository } from "../apps/api/postgres-repository";
+import { createApi } from "../apps/api/server.js";
+import { PostgresRepository } from "../apps/api/postgres-repository.js";
 if (!process.env.DATABASE_URL || !process.env.ADMIN_SECRET)
   throw new Error("DATABASE_URL and ADMIN_SECRET are required");
 const app = createApi({

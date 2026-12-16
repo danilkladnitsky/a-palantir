@@ -20,7 +20,7 @@ SSE в облаке читает committed seq из Postgres каждые 750 м
 
 В Production должны быть заданы **DATABASE_URL** и **ADMIN_SECRET**. `APP_ORIGIN` опционален. Никаких `VITE_DATABASE_URL`, `VITE_ADMIN_SECRET`, service-role ключей или токенов в frontend.
 
-Для текущего проекта сгенерированы отдельные runtime credentials. Они хранятся локально в игнорируемом `.env.deploy.local` с правами 0600 и не коммитятся. Пароль Supabase роли уже установлен. Передача этих двух значений в production Vercel требует отдельного согласия: автоматическая проверка отклонила попытку без него. Запуск production до настройки переменных не считается проверенным.
+Для текущего проекта сгенерированы отдельные runtime credentials. Они хранятся локально в игнорируемом `.env.deploy.local` с правами 0600 и не коммитятся. Пароль Supabase роли уже установлен. Владелец отдельно разрешил передачу этих значений; DATABASE_URL и ADMIN_SECRET настроены как encrypted Production env проекта a-palantir. Сборка Vercel завершилась READY. Браузерная проверка защищённого адреса ещё требует авторизованного доступа.
 
 ## GitHub Actions
 

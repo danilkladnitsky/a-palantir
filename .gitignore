@@ -9,3 +9,4 @@ apps/frontend/public/recorder.js
 .vercel/
 supabase/.temp/
 supabase/.branches/
+dist-api/

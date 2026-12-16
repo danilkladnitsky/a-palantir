@@ -1,5 +1,5 @@
 import postgres, { type Sql } from "postgres";
-import { supabaseCa } from "./supabase-ca";
+import { supabaseCa } from "./supabase-ca.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   HttpError,
@@ -8,8 +8,8 @@ import {
   type Chunk,
   type SideState,
   type Checkpoint,
-} from "../../packages/protocol/index";
-import type { Storage } from "./storage";
+} from "../../packages/protocol/index.js";
+import type { Storage } from "./storage.js";
 type Row = Record<string, any>;
 export class PostgresRepository implements Storage {
   sql: Sql;

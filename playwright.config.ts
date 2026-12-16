@@ -13,7 +13,7 @@ export default defineConfig({
   webServer: {
     command: "npm run dev",
     url: "http://localhost:5173/demo/",
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 30000,
     env: {
       ADMIN_SECRET: "e2e-local-password",

@@ -3,7 +3,7 @@ import type {
   RecordedEvent,
   Chunk,
   Checkpoint,
-} from "../../packages/protocol/index";
+} from "../../packages/protocol/index.js";
 type Maybe<T> = T | Promise<T>;
 export interface Storage {
   raw(id: string): Maybe<{ write_hash: string } | undefined>;

@@ -21,9 +21,13 @@
 
 ## Требуют внешней настройки
 
-- Запись runtime secrets в production Vercel отклонена автоматической проверкой до отдельного согласия.
+- Первоначальное отклонение записи runtime secrets устранено отдельным согласием владельца; encrypted Production env настроены, deployment Vercel READY.
 - GitHub integration Vercel для указанного репозитория отсутствует.
 - Secrets и защищённое environment production в GitHub настраивает владелец напрямую.
-- После этих шагов обязательны фактический GitHub Actions release, проверка READY и smoke по развернутому HTTPS URL. Они пока **не считаются пройденными**.
+- Проверка READY пройдена. Browser smoke по защищённому HTTPS URL и автоматический release из GitHub Actions пока **не считаются пройденными**.
+- Первый GitHub CI упал на несовместимости Playwright 1.57 / нового ubuntu-latest 26.04; workflow закреплён на Ubuntu 24.04; повторный CI для 22a7a33 полностью прошёл (оба jobs).
+- PostgreSQL job GitHub Actions уже прошёл; чистая локальная PostgreSQL-проверка тоже прошла.
 
 Расширенные Firefox/WebKit, нагрузочные тесты, промышленный retention/экспорт и AI-анализ относятся к P2.
+
+В первом Vercel runtime-прогоне выявлен ERR_MODULE_NOT_FOUND для ESM import без расширения. Добавлены .js import specifiers и обязательная проверка emitted Node ESM API (`tsconfig.api.json`, `verify-node-build.mjs`) в build. Локальные API/6 E2E после исправления прошли.

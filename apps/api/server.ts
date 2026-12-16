@@ -7,13 +7,13 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import { Repository } from "./repository";
-import type { Storage } from "./storage";
+import { Repository } from "./repository.js";
+import type { Storage } from "./storage.js";
 import {
   HttpError,
   validateBatch,
   type RecordedEvent,
-} from "../../packages/protocol/index";
+} from "../../packages/protocol/index.js";
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export function createApi<R extends Storage = Repository>(
   options: {

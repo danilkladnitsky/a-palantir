@@ -8,7 +8,7 @@ import {
   type Session,
   type SideState,
   type Chunk,
-} from "../../packages/protocol/index";
+} from "../../packages/protocol/index.js";
 export class Repository {
   db: DatabaseSync;
   constructor(path: string) {

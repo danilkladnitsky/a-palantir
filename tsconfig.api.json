@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
+    "rootDir": ".",
+    "outDir": "dist-api",
+    "types": ["node"]
+  },
+  "include": ["api", "apps/api", "packages/protocol"],
+  "exclude": ["node_modules", "dist", "dist-api"]
+}
