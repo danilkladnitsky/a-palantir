@@ -21,7 +21,10 @@ export class Repository {
  CREATE TABLE IF NOT EXISTS events(session_id TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL CHECK(seq>0),t_ms INTEGER NOT NULL CHECK(t_ms>=0),kind TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(session_id,seq)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS checkpoints(session_id TEXT NOT NULL REFERENCES sessions(id),start_seq INTEGER NOT NULL,t_ms INTEGER NOT NULL,side_state TEXT NOT NULL,PRIMARY KEY(session_id,start_seq)) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS checkpoints_by_time ON checkpoints(session_id,t_ms DESC,start_seq DESC);`);
+    if(!(this.db.prepare('PRAGMA table_info(sessions)').all() as any[]).some(r=>r.name==='leave_at_ms'))this.db.exec('ALTER TABLE sessions ADD COLUMN leave_at_ms INTEGER');
   }
+  markLeave(id:string,at:number){this.db.prepare('UPDATE sessions SET leave_at_ms=?,last_seen_at_ms=? WHERE id=? AND ended_at_ms IS NULL').run(at,Date.now(),id);}
+  finalizeLeave(id:string,at:number,duration:number){const row=this.db.prepare('UPDATE sessions SET ended_at_ms=?,duration_ms=MAX(duration_ms,?),leave_at_ms=NULL WHERE id=? AND leave_at_ms=? AND ended_at_ms IS NULL RETURNING id').get(Date.now(),duration,id,at);return row?this.session(id):null;}
   raw(id: string): any {
     return this.db.prepare("SELECT * FROM sessions WHERE id=?").get(id);
   }
@@ -193,7 +196,7 @@ export class Repository {
   touch(id: string) {
     this.session(id);
     this.db
-      .prepare("UPDATE sessions SET last_seen_at_ms=? WHERE id=?")
+      .prepare("UPDATE sessions SET last_seen_at_ms=?,leave_at_ms=NULL WHERE id=?")
       .run(Date.now(), id);
   }
   end(id: string, duration: number) {

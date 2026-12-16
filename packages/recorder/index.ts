@@ -508,6 +508,27 @@ export function create(options: Options) {
         cursorEvent(undefined, false)) as EventListener);
       for (const type of ["pointerdown", "keydown", "scroll"])
         on(window, type, (() => (lastActivity = Date.now())) as EventListener);
+      const navigationEvent = () => push("semantic", {type:"navigation",path:cleanPath(location.pathname)});
+      navigationEvent();
+      for (const method of ["pushState", "replaceState"] as const) {
+        const original=history[method];
+        const wrapped: typeof original=function(this:History,...args){const result=original.apply(this,args);navigationEvent();return result;};
+        history[method]=wrapped;cleanup.push(()=>{if(history[method]===wrapped)history[method]=original;});
+      }
+      on(window,"popstate",navigationEvent);
+      on(document,"click",((event:MouseEvent)=>{
+        const element=(event.target as Element)?.closest?.("button,a,[role=button]");
+        if(!element?.closest("[data-synthetic]")||element.closest(".private,[data-private],.recorder-bar"))return;
+        const label=(element.getAttribute("aria-label")??element.textContent??"").replace(/\s+/g," ").trim().slice(0,160);
+        if(label)push("semantic",{type:"click",path:cleanPath(location.pathname),label,tag:element.tagName.toLowerCase()});
+      }) as EventListener);
+      on(window,"pagehide",(()=>{
+        if(!active)return;
+        // Keep the same writer identity on reload; the server waits for reconnection.
+        const body={token,durationMs:time(),events:[] as RecordedEvent[]};
+        for(const event of queue){body.events.push(event);if(new TextEncoder().encode(JSON.stringify(body)).length>48000){body.events.pop();break;}}
+        void nativeFetch(endpoint+"/sessions/"+id+"/leave",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),keepalive:true}).catch(()=>{});
+      }) as EventListener);
       intercept();
       timers.push(
         window.setInterval(
@@ -564,6 +585,6 @@ export function create(options: Options) {
     return state();
   }
   const api = { start, stop, getState: state };
-  if (saved?.active) queueMicrotask(() => void start().catch(() => {}));
+
   return api;
 }

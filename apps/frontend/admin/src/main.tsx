@@ -20,6 +20,7 @@ import type {
   SideState,
 } from "../../../../packages/protocol/index";
 import "./style.css";
+import {AnalysisPanel,IncidentsPage,AnalysisSettings} from "./AnalysisPanel";
 function Login({ onLogin }: { onLogin: () => void }) {
   const [secret, setSecret] = useState(""),
     [error, setError] = useState(""),
@@ -817,7 +818,7 @@ function Viewer() {
                 {clock(Math.max(session?.durationMs ?? 0, live ? position : 0))}
               </b>
             </span>
-            <span className="playback-label">{live ? "● LIVE" : "1×"}</span>
+            <span className="playback-label">{live ? "● В ЭФИРЕ" : "1×"}</span>
           </div>
           <div className="timeline">
             <input
@@ -912,7 +913,7 @@ function Viewer() {
                             : "failed"
                         }
                       >
-                        {result?.event.status ?? (result ? "—" : "pending")}
+                        {result?.event.status ?? (result ? "—" : "Выполняется")}
                       </span>
                     </div>
                     <p>{r.event.path}</p>
@@ -934,9 +935,9 @@ function Viewer() {
                 <dt>Начало</dt>
                 <dd>{selected.tMs} мс</dd>
                 <dt>Конец</dt>
-                <dd>{end ? end.tMs + " мс" : "pending"}</dd>
+                <dd>{end ? end.tMs + " мс" : "Выполняется"}</dd>
                 <dt>Результат</dt>
-                <dd>{end?.event.outcome ?? "pending"}</dd>
+                <dd>{{success:"Успешно",http_error:"Ошибка HTTP",network_error:"Ошибка сети",aborted:"Отменён",timeout:"Время ожидания истекло"}[end?.event.outcome as string] ?? "Выполняется"}</dd>
               </dl>
               <pre>
                 {end?.event.response
@@ -952,6 +953,7 @@ function Viewer() {
           )}
         </aside>
       </div>
+      {id&&<AnalysisPanel sessionId={id} onSeek={at=>void seek(Math.min(session?.durationMs??at,at),sessionRef.current,false)}/>}
     </main>
   );
 }
@@ -973,6 +975,8 @@ function App() {
         </Link>
         <nav>
           <Link to="/admin/">Сессии</Link>
+          <Link to="/admin/incidents">Инциденты</Link>
+          <Link to="/admin/settings">Настройки ИИ</Link>
           <a href="/demo/" target="_blank" rel="noreferrer">
             Демо ↗
           </a>
@@ -992,6 +996,8 @@ function App() {
       </header>
       <Routes>
         <Route path="/admin/" element={<SessionList />} />
+        <Route path="/admin/incidents" element={<IncidentsPage />} />
+        <Route path="/admin/settings" element={<AnalysisSettings />} />
         <Route path="/admin/sessions/:id" element={<Viewer />} />
         <Route path="*" element={<SessionList />} />
       </Routes>

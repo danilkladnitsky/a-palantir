@@ -28,7 +28,7 @@ test("Record → late Live → mutations / scroll / cursor → Stop → archive;
           .then((r) => r.status()),
     )
     .toBe(401);
-  await demo.getByRole("button", { name: "Start", exact: true }).click();
+  await demo.waitForFunction(() => window.demoRecorder.getState().active);
   await expect(demo.getByText("Идёт запись сессии")).toBeVisible();
   await expect(demo.getByText("Идёт запись сессии")).toBeVisible();
   const id = await demo.evaluate(() => window.demoRecorder.getState().id);
@@ -76,10 +76,8 @@ test("Record → late Live → mutations / scroll / cursor → Stop → archive;
     .getByRole("button", { name: "Повторить запрос", exact: true })
     .click();
   await expect(demo.getByText("Действие успешно выполнено ✓")).toBeVisible();
-  await demo.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(
-    demo.getByRole("button", { name: "Start", exact: true }),
-  ).toBeEnabled();
+  await demo.evaluate(() => window.demoRecorder.stop());
+  await demo.waitForFunction(() => !window.demoRecorder.getState().active && !window.demoRecorder.getState().stopping);
   await expect(admin.getByText("Архив", { exact: true })).toBeVisible();
   await expect(
     admin.getByRole("button", { name: "Воспроизвести", exact: true }),
@@ -133,17 +131,16 @@ test("Record → late Live → mutations / scroll / cursor → Stop → archive;
   await demoContext.close();
   await adminContext.close();
 });
-test("explicit Start, one observer, direct recommendation, modal refusal, responsive home", async ({
+test("automatic start, one observer, direct recommendation, modal refusal, responsive home", async ({
   page,
 }) => {
   await page.goto("/demo/product/recommendations/change-scene");
   await expect(page.getByRole("dialog")).toBeVisible();
-  expect(await page.evaluate(() => window.demoRecorder.getState().active)).toBe(
-    false,
-  );
+  await page.waitForFunction(() => window.demoRecorder.getState().active);
+  await expect(page.getByRole("button",{name:/^(Start|Stop)$/})).toHaveCount(0);
   await page.getByRole("button", { name: "Отказаться" }).click();
   await expect(page).toHaveURL("/demo/product");
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.waitForFunction(() => window.demoRecorder.getState().active);
   await expect(page.getByText("Идёт запись сессии")).toBeVisible();
   const id = await page.evaluate(() => window.demoRecorder.getState().id);
   await page.evaluate(() => window.demoRecorder.start());
@@ -151,7 +148,7 @@ test("explicit Start, one observer, direct recommendation, modal refusal, respon
   await page.reload();
   await expect(page.getByText("Идёт запись сессии")).toBeVisible();
   expect(await page.evaluate(() => window.demoRecorder.getState().id)).toBe(id);
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.evaluate(() => window.demoRecorder.stop());
   await page.goto("/demo/");
   await page.screenshot({ path: "test-results/home.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -170,7 +167,7 @@ test("P1: real 30-second checkpoint cadence, seek cache 73→81→64→90, deep 
   const demo = await ctx.newPage();
   await demo.clock.install();
   await demo.goto("/demo/product");
-  await demo.getByRole("button", { name: "Start", exact: true }).click();
+  await demo.waitForFunction(() => window.demoRecorder.getState().active);
   await expect(demo.getByText("Идёт запись сессии")).toBeVisible();
   const id = await demo.evaluate(() => window.demoRecorder.getState().id);
   await demo.mouse.move(300, 220);
@@ -183,10 +180,8 @@ test("P1: real 30-second checkpoint cadence, seek cache 73→81→64→90, deep 
   await demo.mouse.move(600, 350);
   await demo.clock.runFor(30000);
   await demo.clock.runFor(5000);
-  await demo.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(
-    demo.getByRole("button", { name: "Start", exact: true }),
-  ).toBeEnabled();
+  await demo.evaluate(() => window.demoRecorder.stop());
+  await demo.waitForFunction(() => !window.demoRecorder.getState().active && !window.demoRecorder.getState().stopping);
   const admin = await browser.newPage();
   await admin.goto("/admin/sessions/" + id + "?atMs=73000");
   await admin.getByLabel("Пароль администратора").fill(password);
@@ -240,7 +235,7 @@ test("P1 network: parallel completion order, fetch abort and timeout, XHR, check
 }) => {
   const page = await browser.newPage();
   await page.goto("/demo/product");
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.waitForFunction(() => window.demoRecorder.getState().active);
   await expect(page.getByText("Идёт запись сессии")).toBeVisible();
   const id = await page.evaluate(() => window.demoRecorder.getState().id);
   await page.evaluate(async () => {
@@ -265,10 +260,8 @@ test("P1 network: parallel completion order, fetch abort and timeout, XHR, check
       xhr.send(JSON.stringify({ delay: 20 }));
     });
   });
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Start", exact: true }),
-  ).toBeEnabled();
+  await page.evaluate(() => window.demoRecorder.stop());
+  await page.waitForFunction(() => !window.demoRecorder.getState().active && !window.demoRecorder.getState().stopping);
   const api = page.context().request;
   await api.post("http://localhost:5173/api/admin/login", {
     data: { secret: password },
@@ -295,7 +288,7 @@ test("P1 reconnect: SSE interruption, in-flight mutation, new tab isolation and 
   const demo = await demoContext.newPage(),
     admin = await adminContext.newPage();
   await demo.goto("/demo/product");
-  await demo.getByRole("button", { name: "Start", exact: true }).click();
+  await demo.waitForFunction(() => window.demoRecorder.getState().active);
   await expect(demo.getByText("Идёт запись сессии")).toBeVisible();
   const id = await demo.evaluate(() => window.demoRecorder.getState().id);
   await admin.goto("/admin/sessions/" + id);
@@ -322,24 +315,22 @@ test("P1 reconnect: SSE interruption, in-flight mutation, new tab isolation and 
   expect(
     await newTab.evaluate(() => window.demoRecorder.getState().active),
   ).toBe(false);
-  await newTab.getByRole("button", { name: "Start", exact: true }).click();
+  await newTab.waitForFunction(() => window.demoRecorder.getState().active);
   await expect(newTab.getByText("Идёт запись сессии")).toBeVisible();
   expect(
     await newTab.evaluate(() => window.demoRecorder.getState().id),
   ).not.toBe(id);
-  await newTab.getByRole("button", { name: "Stop", exact: true }).click();
-  await demo.getByRole("button", { name: "Stop", exact: true }).click();
+  await newTab.evaluate(() => window.demoRecorder.stop());
+  await demo.evaluate(() => window.demoRecorder.stop());
   await demoContext.close();
   await adminContext.close();
   const idle = await browser.newPage();
   await idle.clock.install();
   await idle.goto("/demo/product");
-  await idle.getByRole("button", { name: "Start", exact: true }).click();
+  await idle.waitForFunction(() => window.demoRecorder.getState().active);
   await expect(idle.getByText("Идёт запись сессии")).toBeVisible();
   await idle.clock.fastForward(1810000);
-  await expect(
-    idle.getByRole("button", { name: "Start", exact: true }),
-  ).toBeEnabled();
+  await idle.waitForFunction(() => !window.demoRecorder.getState().active && !window.demoRecorder.getState().stopping);
   expect(await idle.evaluate(() => window.demoRecorder.getState().active)).toBe(
     false,
   );
@@ -365,7 +356,7 @@ test("P1 delivery: lost ACK retries identical batch; pending requests survive ch
     } else await route.continue();
   });
   await page.goto("/demo/product");
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.waitForFunction(() => window.demoRecorder.getState().active);
   await expect(page.getByText("Идёт запись сессии")).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => window.demoRecorder.getState().lastSeq))
@@ -399,10 +390,8 @@ test("P1 delivery: lost ACK retries identical batch; pending requests survive ch
   ).json();
   expect(chunk.sideState.requests).toHaveLength(1);
   await page.evaluate(() => (window as any).pendingDemo);
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Start", exact: true }),
-  ).toBeEnabled();
+  await page.evaluate(() => window.demoRecorder.stop());
+  await page.waitForFunction(() => !window.demoRecorder.getState().active && !window.demoRecorder.getState().stopping);
   await page.close();
 });
 
@@ -474,3 +463,4 @@ test("technical visit without HTML renders an empty state without crashing rrweb
   ).toBeDisabled();
   expect(errors).toEqual([]);
 });
+test('closing an automatically recorded visit ends the session without Start/Stop controls',async({browser})=>{const context=await browser.newContext();const page=await context.newPage();await page.goto('/demo/product');await page.waitForFunction(()=>window.demoRecorder.getState().active&&window.demoRecorder.getState().lastSeq>=2);const id=await page.evaluate(()=>window.demoRecorder.getState().id);await expect(page.getByRole('button',{name:/^(Start|Stop)$/})).toHaveCount(0);await context.request.post('http://localhost:5173/api/admin/login',{data:{secret:password}});await page.close();await expect.poll(async()=>{const r=await context.request.get('http://localhost:5173/api/sessions/'+id);return (await r.json()).status;},{timeout:25000,intervals:[500,1000]}).toBe('ended');await context.close();});

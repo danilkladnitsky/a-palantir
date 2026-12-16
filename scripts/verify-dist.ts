@@ -52,7 +52,7 @@ try {
   assert.equal(bad.status, 404);
   assert.match(bad.headers.get("content-type")!, /application\/json/);
   await demo.goto("http://localhost:5173/demo/");
-  await demo.getByRole("button", { name: "Start", exact: true }).click();
+  await demo.waitForFunction(() => window.demoRecorder.getState().active);
   await demo.getByText("Идёт запись сессии").waitFor();
   const id = await demo.evaluate(() => window.demoRecorder.getState().id);
   await demo.getByRole("link", { name: /Мои рекомендации/ }).click();
@@ -74,7 +74,7 @@ try {
     fullPage: true,
   });
   await demo.getByRole("button", { name: /Сказать спасибо/ }).click();
-  await demo.getByRole("button", { name: "Stop", exact: true }).click();
+  await demo.evaluate(() => window.demoRecorder.stop());
   await admin.getByText("Архив", { exact: true }).waitFor();
   await api.close();
   api = createApi({ path, secret });

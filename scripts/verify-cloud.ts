@@ -34,7 +34,7 @@ try {
   await expect(
     demo.getByRole("heading", { name: /Пусть месяц/ }),
   ).toBeVisible();
-  await demo.getByRole("button", { name: "Start", exact: true }).click();
+  await demo.waitForFunction(() => window.demoRecorder.getState().active);
   await expect(demo.getByText("Идёт запись сессии")).toBeVisible();
   const id = await demo.evaluate(() => window.demoRecorder.getState().id);
   await demo.getByRole("link", { name: /Мои рекомендации/ }).click();
@@ -63,7 +63,7 @@ try {
     .click();
   await expect(demo.getByRole("alert")).toBeVisible();
   await expect(admin.locator(".request")).toHaveCount(1, { timeout: 20000 });
-  await demo.getByRole("button", { name: "Stop", exact: true }).click();
+  await demo.evaluate(() => window.demoRecorder.stop());
   await expect(
     demo.getByRole("button", { name: "Start", exact: true }),
   ).toBeEnabled({ timeout: 30000 });

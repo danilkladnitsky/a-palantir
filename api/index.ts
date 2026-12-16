@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import {waitUntil} from "@vercel/functions";
 import { createApi } from "../apps/api/server.js";
 import { PostgresRepository } from "../apps/api/postgres-repository.js";
 if (!process.env.DATABASE_URL || !process.env.ADMIN_SECRET)
@@ -6,6 +7,7 @@ if (!process.env.DATABASE_URL || !process.env.ADMIN_SECRET)
 const app = createApi({
   repository: new PostgresRepository(process.env.DATABASE_URL),
   cloud: true,
+  defer:waitUntil,
   secret: process.env.ADMIN_SECRET,
 });
 export const config = { maxDuration: 300 };

@@ -17,7 +17,7 @@ export type NetworkEnd = {
 export type RecordedEvent = {
   seq: number;
   tMs: number;
-  kind: "rrweb" | "cursor" | "request_start" | "request_end";
+  kind: "rrweb" | "cursor" | "request_start" | "request_end" | "semantic";
   event: any;
 };
 export type SideState = { cursor: Cursor | null; requests: RecordedEvent[] };
@@ -66,11 +66,12 @@ export function validateBatch(value: any): RecordedEvent[] {
       !integer(e.seq) ||
       e.seq < 1 ||
       !integer(e.tMs) ||
-      !["rrweb", "cursor", "request_start", "request_end"].includes(e.kind) ||
+      !["rrweb", "cursor", "request_start", "request_end", "semantic"].includes(e.kind) ||
       !e.event ||
       typeof e.event !== "object"
     )
       throw new HttpError(400, "Invalid event");
+    if(e.kind==='semantic'&&(!['navigation','click'].includes(e.event.type)||typeof e.event.path!=='string'||!e.event.path.startsWith('/demo')||e.event.path.includes('?')||e.event.path.includes('#')||(e.event.type==='click'&&(typeof e.event.label!=='string'||e.event.label.length>160||!['button','a','input','div','span'].includes(e.event.tag)))))throw new HttpError(400,'Неверное семантическое событие');
     if (
       e.kind === "rrweb" &&
       (!integer(e.event.type) || e.event.type > 6 || !e.event.data)

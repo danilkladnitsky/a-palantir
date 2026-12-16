@@ -194,10 +194,12 @@ export class PostgresRepository implements Storage {
       return { session: this.map(updated[0]), events: fresh };
     }) as Promise<{ session: Session; events: RecordedEvent[] }>;
   }
+  async markLeave(id:string,at:number){await this.sql`UPDATE replay.sessions SET leave_at_ms=${at},last_seen_at_ms=${Date.now()} WHERE id=${id} AND ended_at_ms IS NULL`;}
+  async finalizeLeave(id:string,at:number,duration:number){const rows=await this.sql`UPDATE replay.sessions SET ended_at_ms=${Date.now()},duration_ms=GREATEST(duration_ms,${duration}),leave_at_ms=NULL WHERE id=${id} AND leave_at_ms=${at} AND ended_at_ms IS NULL RETURNING *`;return rows[0]?this.map(rows[0]):null;}
   async touch(id: string) {
     await this.session(id);
     await this
-      .sql`UPDATE replay.sessions SET last_seen_at_ms=${Date.now()} WHERE id=${id}`;
+      .sql`UPDATE replay.sessions SET last_seen_at_ms=${Date.now()},leave_at_ms=NULL WHERE id=${id}`;
   }
   async end(id: string, duration: number) {
     const rows = await this

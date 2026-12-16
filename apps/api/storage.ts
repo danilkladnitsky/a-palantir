@@ -20,6 +20,8 @@ export interface Storage {
     events: RecordedEvent[],
   ): Maybe<{ session: Session; events: RecordedEvent[] }>;
   touch(id: string): Maybe<void>;
+  markLeave(id:string,at:number):Maybe<void>;
+  finalizeLeave(id:string,at:number,duration:number):Maybe<Session|null>;
   end(id: string, duration: number): Maybe<Session>;
   chunk(
     id: string,

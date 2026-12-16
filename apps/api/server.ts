@@ -9,6 +9,8 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { Repository } from "./repository.js";
 import type { Storage } from "./storage.js";
+import {AnalysisService} from "./analysis/analysis.service.js";
+import type {LLMProvider} from "./analysis/incident-analysis.agent.js";
 import {
   HttpError,
   validateBatch,
@@ -21,6 +23,8 @@ export function createApi<R extends Storage = Repository>(
     secret?: string;
     repository?: R;
     cloud?: boolean;
+    defer?:(promise:Promise<unknown>)=>void;
+    analysisProvider?:LLMProvider;
   } = {},
 ) {
   const repo = (options.repository ??
@@ -32,6 +36,10 @@ export function createApi<R extends Storage = Repository>(
     (process.env.ADMIN_SECRET || randomBytes(18).toString("base64url"));
   if (!options.secret && !process.env.ADMIN_SECRET)
     console.log("Local administrator password (this run only):", secret);
+  const analysis=new AnalysisService(repo,{provider:options.analysisProvider,defer:options.defer,cloud:options.cloud});
+  const leaveTimers=new Set<()=>void>();let closing=false;
+  const background=(work:Promise<unknown>)=>{const safe=work.catch(e=>console.error('Фоновая задача:',e instanceof Error?e.message:'Ошибка'));options.defer?.(safe);};
+  const onEnded=async(id:string)=>{if(analysis.configured){try{await analysis.enqueue(id);}catch(e){console.error('Не удалось поставить сессию в очередь анализа:',e instanceof Error?e.message:'Ошибка');}}};
   const subscribers = new Map<string, Set<ServerResponse>>();
   const readRequests = new WeakMap<ServerResponse, IncomingMessage>();
   async function broadcast(id: string, type: string, data: any, seq?: number) {
@@ -55,16 +63,16 @@ export function createApi<R extends Storage = Repository>(
   async function admin(req: IncomingMessage) {
     const token = /replay_admin=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
     if (!token || (await repo.adminExpires(hash(token))) < Date.now())
-      throw new HttpError(401, "Administrator sign-in required");
+      throw new HttpError(401, "Требуется вход администратора");
   }
-  async function writer(req: IncomingMessage, id: string) {
+  async function writer(req: IncomingMessage, id: string,bodyToken?:string) {
     const row = await repo.raw(id);
-    if (!row) throw new HttpError(404, "Session not found");
+    if (!row) throw new HttpError(404, "Сессия не найдена");
     if (
       row.write_hash !==
-      hash(req.headers.authorization?.replace(/^Bearer /, "") ?? "")
+      hash(req.headers.authorization?.replace(/^Bearer /, "") ?? bodyToken ?? "")
     )
-      throw new HttpError(403, "Writer denied");
+      throw new HttpError(403, "Нет права записи в этот визит");
   }
   function json(
     req: IncomingMessage,
@@ -89,7 +97,7 @@ export function createApi<R extends Storage = Repository>(
     if ((req as any).body !== undefined) {
       const body = (req as any).body;
       if (Buffer.byteLength(JSON.stringify(body)) > 4 * 1024 * 1024)
-        throw new HttpError(413, "Batch exceeds 4 MiB");
+        throw new HttpError(413, "Пачка превышает 4 МиБ");
       return typeof body === "string" ? JSON.parse(body) : body;
     }
     const chunks: Buffer[] = [];
@@ -97,13 +105,13 @@ export function createApi<R extends Storage = Repository>(
     for await (const c of req) {
       length += c.length;
       if (length > 4 * 1024 * 1024)
-        throw new HttpError(413, "Batch exceeds 4 MiB");
+        throw new HttpError(413, "Пачка превышает 4 МиБ");
       chunks.push(c);
     }
     try {
       return JSON.parse(Buffer.concat(chunks).toString() || "{}");
     } catch {
-      throw new HttpError(400, "Invalid JSON");
+      throw new HttpError(400, "Неверный JSON");
     }
   }
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
@@ -122,10 +130,29 @@ export function createApi<R extends Storage = Repository>(
           process.env.APP_ORIGIN,
         ].includes(req.headers.origin)
       )
-        throw new HttpError(403, "Origin denied");
+        throw new HttpError(403, "Источник запроса не разрешён");
       if (!path.startsWith("/api/"))
-        throw new HttpError(404, "API endpoint not found");
+        throw new HttpError(404, "Метод API не найден");
       if (path === "/api/health") return json(req, res, 200, { ok: true });
+      if(path==='/api/telegram/webhook'&&method==='POST'){
+        const expected=process.env.TELEGRAM_WEBHOOK_SECRET,provided=req.headers['x-telegram-bot-api-secret-token'];
+        if(!expected||typeof provided!=='string'||hash(expected)!==hash(provided))throw new HttpError(403,'Нет доступа к обработчику Telegram');
+        await analysis.notifier.handleUpdate(await read(req));analysis.flushNotifications();return json(req,res,200,{ok:true});
+      }
+      if(path==='/api/internal/analysis/run'&&method==='POST'){
+        const expected=process.env.AI_WORKER_SECRET;if(!expected||hash(req.headers.authorization??'')!==hash('Bearer '+expected))throw new HttpError(403,'Нет доступа к обработчику анализа');
+        const body=await read(req);if(body.id){if(!/^[0-9a-f-]{36}$/i.test(body.id))throw new HttpError(400,'Неверный номер задачи');analysis.schedule(body.id);}else background(analysis.resume());return json(req,res,202,{ok:true});
+      }
+      if(path==='/api/analysis/settings'&&method==='GET'){await admin(req);return json(req,res,200,{ai:analysis.settings(),telegram:await analysis.notifier.settings()});}
+      if(path==='/api/incidents'&&method==='GET'){
+        await admin(req);const limit=Number(url.searchParams.get('limit')??50);if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw new HttpError(400,'Неверное число инцидентов');const severity=url.searchParams.get('severity')??undefined;if(severity&&!['info','low','medium','high','critical'].includes(severity))throw new HttpError(400,'Неверная важность');const sessionId=url.searchParams.get('sessionId')??undefined;if(sessionId&&!/^[0-9a-f-]{36}$/i.test(sessionId))throw new HttpError(400,'Неверный номер сессии');background(analysis.resume());return json(req,res,200,await analysis.repository.incidents({sessionId,severity,limit,cursor:url.searchParams.get('cursor')??undefined}));
+      }
+      const imageMatch=/^\/api\/incidents\/([0-9a-f-]{36})\/screenshot$/.exec(path);
+      if(imageMatch&&method==='GET'){await admin(req);const image=await analysis.repository.screenshot(imageMatch[1]);if(!image)throw new HttpError(404,'Скриншот ещё не готов или недоступен');res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});res.end(image);return;}
+      const retryMatch=/^\/api\/incidents\/([0-9a-f-]{36})\/telegram\/retry$/.exec(path);
+      if(retryMatch&&method==='POST'){await admin(req);await analysis.repository.retryNotification(retryMatch[1]);analysis.flushNotifications();return json(req,res,202,{ok:true});}
+      const analysisMatch=/^\/api\/sessions\/([0-9a-f-]{36})\/analysis(?:\/(status))?$/.exec(path);
+      if(analysisMatch){await admin(req);const id=analysisMatch[1];await repo.session(id);if(method==='POST'&&!analysisMatch[2]){const body=await read(req);if(body.force!==undefined&&typeof body.force!=='boolean')throw new HttpError(400,'Неверный параметр повторного анализа');const job=await analysis.enqueue(id,body.force===true);return json(req,res,job.status==='completed'?200:202,job);}if(method==='GET'){const job=await analysis.repository.get(id);if(job&&(job.status==='queued'||job.status==='running'))analysis.schedule(job.id);analysis.flushNotifications();return json(req,res,200,analysisMatch[2]?{status:job?.status??'not_started',completedParts:job?.completedParts??0,totalParts:job?.totalParts??0,generation:job?.generation??0}:job);}throw new HttpError(405,'Метод не поддерживается');}
       if (path === "/api/admin/login" && method === "POST") {
         const b = await read(req);
         if (
@@ -177,8 +204,9 @@ export function createApi<R extends Storage = Repository>(
           b.startedAtMs < 0 ||
           token.length < 32
         )
-          throw new HttpError(400, "Invalid session");
+          throw new HttpError(400, "Неверные параметры сессии");
         const s = await repo.create(b.id, b.startedAtMs, hash(token));
+        await repo.touch(b.id);
         return json(req, res, 200, {
           id: s.id,
           lastSeq: s.lastSeq,
@@ -190,7 +218,7 @@ export function createApi<R extends Storage = Repository>(
         await admin(req);
         const limit = Number(url.searchParams.get("limit") ?? 50);
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
-          throw new HttpError(400, "Invalid limit");
+          throw new HttpError(400, "Неверный размер страницы");
         return json(
           req,
           res,
@@ -199,11 +227,17 @@ export function createApi<R extends Storage = Repository>(
         );
       }
       const match =
-        /^\/api\/sessions\/([0-9a-f-]{36})(?:\/(events|heartbeat|end|chunk|live|network))?$/.exec(
+        /^\/api\/sessions\/([0-9a-f-]{36})(?:\/(events|heartbeat|end|leave|chunk|live|network))?$/.exec(
           path,
         );
-      if (!match) throw new HttpError(404, "API endpoint not found");
+      if (!match) throw new HttpError(404, "Метод API не найден");
       const [, id, action] = match;
+      if(method==='POST'&&action==='leave'){
+        const body=await read(req);await writer(req,id,body.token);if(body.events?.length){const result=await repo.append(id,validateBatch({events:body.events}));if(result.events.length)await broadcast(id,'events',result.events,result.session.lastSeq);}
+        if(!Number.isSafeInteger(body.durationMs)||body.durationMs<0)throw new HttpError(400,'Неверная длительность');const leaveAt=Date.now();await repo.markLeave(id,leaveAt);const graceMs=Math.max(100,Math.min(30000,Number(process.env.SESSION_END_GRACE_MS??15000)));
+        background((async()=>{await new Promise<void>(resolve=>{const timer=setTimeout(()=>{leaveTimers.delete(cancel);resolve();},graceMs);const cancel=()=>{clearTimeout(timer);resolve();};leaveTimers.add(cancel);});if(closing)return;const ended=await repo.finalizeLeave(id,leaveAt,body.durationMs);if(ended){await broadcast(id,'end',ended,ended.lastSeq);await onEnded(id);}})());
+        return json(req,res,200,{ok:true,graceMs});
+      }
       if (method === "POST") {
         await writer(req, id);
         const b = await read(req);
@@ -227,13 +261,14 @@ export function createApi<R extends Storage = Repository>(
         }
         if (action === "end") {
           if (!Number.isSafeInteger(b.durationMs) || b.durationMs < 0)
-            throw new HttpError(400, "Invalid duration");
+            throw new HttpError(400, "Неверная длительность");
           const s = await repo.end(id, b.durationMs);
           await broadcast(id, "end", s, s.lastSeq);
+          await onEnded(id);
           return json(req, res, 200, s);
         }
       }
-      if (method !== "GET") throw new HttpError(405, "Method not allowed");
+      if (method !== "GET") throw new HttpError(405, "Метод не поддерживается");
       await admin(req);
       const s = await repo.session(id);
       if (!action)
@@ -265,7 +300,7 @@ export function createApi<R extends Storage = Repository>(
       }
       if (action === "network") {
         const at = intParam("atMs", s.durationMs)!;
-        if (at > s.durationMs) throw new HttpError(416, "Beyond session");
+        if (at > s.durationMs) throw new HttpError(416, "Время находится за концом записи");
         const after = intParam("afterSeq", 0)!;
         const rows = (await repo.events(id, after + 1, s.lastSeq)).filter(
           (e) => e.kind.startsWith("request_") && e.tMs <= at,
@@ -412,12 +447,12 @@ export function createApi<R extends Storage = Repository>(
         });
         return;
       }
-      throw new HttpError(404, "API endpoint not found");
+      throw new HttpError(404, "Метод API не найден");
     } catch (error) {
       const e =
         error instanceof HttpError
           ? error
-          : new HttpError(500, "Internal server error");
+          : new HttpError(500, "Внутренняя ошибка сервера");
       if (e.status === 500) console.error(error);
       if (!res.headersSent)
         json(req, res, e.status, { error: e.message, ...e.extra });
@@ -429,7 +464,10 @@ export function createApi<R extends Storage = Repository>(
     server,
     handler,
     repo,
+    analysis,
     close: async () => {
+      closing=true;for(const cancel of leaveTimers)cancel();leaveTimers.clear();
+      await analysis.close();
       for (const set of subscribers.values()) for (const res of set) res.end();
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));

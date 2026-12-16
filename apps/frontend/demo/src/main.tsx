@@ -198,21 +198,14 @@ function Header() {
 }
 function RecorderBar() {
   const [state, setState] = useState(recorder.getState());
-  const [busy, setBusy] = useState(false);
   useEffect(() => {
     const listener = (e: any) => setState(e.detail);
     window.addEventListener("session-replay-state", listener);
-    return () => window.removeEventListener("session-replay-state", listener);
+    void recorder.start().catch(() => {});
+    const resume = () => {const s=recorder.getState();if(!s.active&&!s.stopping&&!s.error)void recorder.start().catch(()=>{});};
+    window.addEventListener("pointerdown",resume);window.addEventListener("online",resume);
+    return () => {window.removeEventListener("session-replay-state", listener);window.removeEventListener("pointerdown",resume);window.removeEventListener("online",resume);};
   }, []);
-  async function toggle() {
-    setBusy(true);
-    try {
-      await (state.active ? recorder.stop() : recorder.start());
-    } catch {
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <aside className="recorder-bar">
       <span className={"status-dot " + (state.active ? "recording" : "")} />
@@ -225,13 +218,6 @@ function RecorderBar() {
               ? "Отправляем события…"
               : "Демо · Session Replay"}
       </span>
-      <button
-        id={state.active ? "stop" : "start"}
-        disabled={busy || state.stopping}
-        onClick={toggle}
-      >
-        {state.active ? "Stop" : "Start"}
-      </button>
       <a href="/admin/" target="_blank" rel="noreferrer">
         Админка ↗
       </a>

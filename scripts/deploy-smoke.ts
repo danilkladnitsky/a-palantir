@@ -57,12 +57,10 @@ try {
   await page.getByRole("dialog").waitFor();
   await page.getByRole("button", { name: "Закрыть рекомендацию" }).click();
   // One synthetic visit verifies the deployed recorder → API → Supabase chain without an admin password in CI.
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.waitForFunction(() => window.demoRecorder.getState().active);
   await page.getByText("Идёт запись сессии").waitFor();
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Start", exact: true })
-    .waitFor({ state: "visible" });
+  await page.evaluate(() => window.demoRecorder.stop());
+  await page.waitForFunction(() => !window.demoRecorder.getState().stopping);
   const state = await page.evaluate(() => window.demoRecorder.getState());
   assert(!state.error, state.error);
   assert(state.lastSeq >= 2);

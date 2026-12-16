@@ -11,9 +11,9 @@
     "node": "24.x"
   },
   "scripts": {
-    "dev": "npm run sdk && concurrently -k -n api,web \"npm run dev -w @replay/api\" \"npm run dev -w @replay/frontend\"",
+    "dev": "node scripts/build-prompts.mjs && npm run sdk && concurrently -k -n api,web \"npm run dev -w @replay/api\" \"npm run dev -w @replay/frontend\"",
     "sdk": "node scripts/build-sdk.mjs",
-    "build": "npm run sdk && tsc --noEmit && tsc -p tsconfig.api.json && node scripts/verify-node-build.mjs && vite build --config apps/frontend/vite.config.ts",
+    "build": "node scripts/build-prompts.mjs && npm run sdk && tsc --noEmit && tsc -p tsconfig.api.json && node scripts/verify-node-build.mjs && vite build --config apps/frontend/vite.config.ts",
     "start": "concurrently -k \"npm run dev -w @replay/api\" \"node scripts/serve-dist.mjs\"",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
@@ -26,6 +26,12 @@
   "dependencies": {
     "@rrweb/record": "2.4.0",
     "@rrweb/replay": "2.4.0",
+    "@sparticuz/chromium": "143.0.4",
+    "@vercel/functions": "3.4.3",
+    "ajv": "8.20.0",
+    "grammy": "1.48.0",
+    "openai": "6.39.0",
+    "playwright-core": "1.57.0",
     "postgres": "3.4.8",
     "react": "19.2.0",
     "react-dom": "19.2.0",
