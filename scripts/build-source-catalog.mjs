@@ -9,7 +9,7 @@ if(process.argv.includes('--maps')){
 }else{
  const ignoreHash=createHash('sha256').update(readFileSync('.gitignore')).digest('hex');
  let names=[],hasGit=false;
- try{names=execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z','--','apps','packages','api'],{stdio:['ignore','pipe','ignore']}).toString().split('\0').filter(Boolean);hasGit=true;}catch{
+ try{names=execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z','--','apps','packages','api'],{stdio:['ignore','pipe','ignore']}).toString().split('\0').filter(Boolean);if(!names.length)throw new Error('No Git source inventory');hasGit=true;}catch{
   const manifest=JSON.parse(readFileSync('.source-manifest.json','utf8'));if(manifest.ignoreHash!==ignoreHash)throw new Error('Source manifest is stale: regenerate it with Git before deploying');names=manifest.files;
  }
  let ignored=[];if(hasGit)try{ignored=execFileSync('git',['check-ignore','--no-index','--stdin','-z'],{input:names.join('\0')+'\0',stdio:['pipe','pipe','ignore']}).toString().split('\0');}catch(e){ignored=e.stdout?.toString().split('\0')??[];}
