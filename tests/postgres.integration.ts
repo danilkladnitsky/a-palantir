@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { PostgresRepository } from "../apps/api/postgres-repository";
+import { SearchRepository } from "../apps/api/search/search.repository";
 import { createApi } from "../apps/api/server";
 import type { RecordedEvent } from "../packages/protocol/index";
 const url = process.env.TEST_DATABASE_URL;
@@ -36,6 +37,31 @@ const point = (seq: number, tMs: number): RecordedEvent[] => [
 ];
 try {
   await repo.create(id, Date.now(), "synthetic-writer-hash");
+  const hasVector = (await repo.sql`SELECT 1 FROM pg_extension WHERE extname='vector'`).length > 0;
+  if (process.env.REQUIRE_PGVECTOR === "true") assert(hasVector, "CI must exercise real pgvector");
+  if (hasVector) {
+    // Exercise the actual repository under the restricted role, not the test superuser.
+    // Roll back the test index row while keeping the existing session fixture.
+    const rollback = new Error("rollback vector permission test");
+    await assert.rejects(repo.sql.begin(async (sql) => {
+      await sql.unsafe("SET LOCAL ROLE replay_backend");
+      const [rights] = await sql.unsafe("SELECT has_schema_privilege(current_user,'extensions','USAGE') AS usage, has_schema_privilege(current_user,'extensions','CREATE') AS create");
+      assert.equal(rights.usage, true);
+      assert.equal(rights.create, false);
+      const search = new SearchRepository({sql} as any);
+      const vector = Array.from({length:1536}, (_,i) => i === 0 ? 1 : 0);
+      await search.save(id, 1, "Проверка pgvector", "Права роли приложения", "synthetic", vector, "synthetic-vector", ["energy"], true, 1);
+      await search.save(id, 2, "Обновлённый визит", "Повторная индексация", "synthetic", vector, "synthetic-vector", ["energy"], true, 1);
+      const hits = await search.search(vector, {query:"synthetic", ring:"energy", hasError:true}, "synthetic-vector");
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0].session_id, id);
+      assert.equal(hits[0].title, "Обновлённый визит");
+      assert(Math.abs(Number(hits[0].score) - 1) < 0.0001);
+      throw rollback;
+    }), (error) => error === rollback);
+    assert.equal(Number((await repo.sql`SELECT count(*) AS count FROM replay.session_search_documents WHERE session_id=${id}`)[0].count), 0);
+  }
+
   await repo.append(id, point(1, 0));
   await Promise.all([
     repo.append(id, point(1, 0)),
