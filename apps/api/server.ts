@@ -9,6 +9,8 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { Repository } from "./repository.js";
 import type { Storage } from "./storage.js";
+import {VideoService} from "./video/video.service.js";
+import {validVideoShare} from "./video/video-links.js";
 import {AnalysisService} from "./analysis/analysis.service.js";
 import type {LLMProvider} from "./analysis/incident-analysis.agent.js";
 import {
@@ -37,9 +39,10 @@ export function createApi<R extends Storage = Repository>(
   if (!options.secret && !process.env.ADMIN_SECRET)
     console.log("Local administrator password (this run only):", secret);
   const analysis=new AnalysisService(repo,{provider:options.analysisProvider,defer:options.defer,cloud:options.cloud});
+  const videos=new VideoService(repo,{defer:options.defer,cloud:options.cloud});
   const leaveTimers=new Set<()=>void>();let closing=false;
   const background=(work:Promise<unknown>)=>{const safe=work.catch(e=>console.error('Фоновая задача:',e instanceof Error?e.message:'Ошибка'));options.defer?.(safe);};
-  const onEnded=async(id:string)=>{if(analysis.configured){try{await analysis.enqueue(id);}catch(e){console.error('Не удалось поставить сессию в очередь анализа:',e instanceof Error?e.message:'Ошибка');}}};
+  const onEnded=async(id:string)=>{try{await videos.enqueue(id);}catch(e){console.error('Не удалось поставить видео в очередь');}if(analysis.configured){try{await analysis.enqueue(id);}catch(e){console.error('Не удалось поставить сессию в очередь анализа:',e instanceof Error?e.message:'Ошибка');}}};
   const subscribers = new Map<string, Set<ServerResponse>>();
   const readRequests = new WeakMap<ServerResponse, IncomingMessage>();
   async function broadcast(id: string, type: string, data: any, seq?: number) {
@@ -143,6 +146,25 @@ export function createApi<R extends Storage = Repository>(
         const expected=process.env.AI_WORKER_SECRET;if(!expected||hash(req.headers.authorization??'')!==hash('Bearer '+expected))throw new HttpError(403,'Нет доступа к обработчику анализа');
         const body=await read(req);if(body.id){if(!/^[0-9a-f-]{36}$/i.test(body.id))throw new HttpError(400,'Неверный номер задачи');analysis.schedule(body.id);}else background(analysis.resume());return json(req,res,202,{ok:true});
       }
+      if(path==='/api/internal/video/run'&&method==='POST'){
+        const expected=process.env.AI_WORKER_SECRET;if(!expected||hash(req.headers.authorization??'')!==hash('Bearer '+expected))throw new HttpError(403,'Нет доступа к обработчику видео');
+        const body=await read(req);if(body.id){if(typeof body.id!=='string'||!/^[0-9a-f-]{36}$/i.test(body.id))throw new HttpError(400,'Неверный номер визита');videos.schedule(body.id);}else background(videos.resume());return json(req,res,202,{ok:true});
+      }
+      const videoMatch=/^\/api\/sessions\/([0-9a-f-]{36})\/video(?:\/(file|watch|retry))?$/.exec(path);
+      if(videoMatch){const id=videoMatch[1],action=videoMatch[2],shared=(action==='file'||action==='watch')&&validVideoShare(id,url.searchParams.get('token')??'');if(!shared)await admin(req);await repo.session(id);
+        if(method==='POST'&&action==='retry'){await videos.repository.retry(id);await videos.enqueue(id);return json(req,res,202,{ok:true});}
+        if(method!=='GET')throw new HttpError(405,'Метод не поддерживается');
+        const job=await videos.repository.get(id);
+        if(!action){background(videos.resume());return json(req,res,200,{configured:videos.configured,video:job});}
+        if(action==='file'){const target=await videos.signedUrl(id);res.writeHead(302,{'Location':target,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'});res.end();return;}
+        if(action==='watch'){
+          const escape=(value:string)=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+          const file=`/api/sessions/${id}/video/file`+(shared?'?token='+encodeURIComponent(url.searchParams.get('token')!):'');
+          const status=job?.status==='completed'?'Видео готово':job?.status==='failed'?'Не удалось собрать видео':'Видео собирается';
+          const content=job?.status==='completed'?`<video controls playsinline preload="metadata" src="${file}" style="width:100%;max-height:80vh"></video><p><a href="${file}">Скачать MP4</a></p>`:`<p>${job?Math.floor(100*job.renderedMs/job.durationMs):0}% · Страница обновится автоматически</p>${job?.errorMessage?'<p>'+escape(job.errorMessage)+'</p>':''}`;
+          res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});res.end(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${job?.status==='completed'?'':'<meta http-equiv="refresh" content="15">'}<title>Видео визита</title></head><body style="font:16px system-ui;background:#f7f5fb;color:#302839;margin:24px auto;max-width:1280px;padding:0 16px"><h1>${status}</h1><p>Визит ${id} · Восстановление по rrweb · 5 кадров/с · Приватные поля скрыты</p>${content}</body></html>`);return;
+        }
+      }
       if(path==='/api/analysis/settings'&&method==='GET'){await admin(req);return json(req,res,200,{ai:analysis.settings(),telegram:await analysis.notifier.settings()});}
       if(path==='/api/incidents'&&method==='GET'){
         await admin(req);const limit=Number(url.searchParams.get('limit')??50);if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw new HttpError(400,'Неверное число инцидентов');const severity=url.searchParams.get('severity')??undefined;if(severity&&!['info','low','medium','high','critical'].includes(severity))throw new HttpError(400,'Неверная важность');const sessionId=url.searchParams.get('sessionId')??undefined;if(sessionId&&!/^[0-9a-f-]{36}$/i.test(sessionId))throw new HttpError(400,'Неверный номер сессии');background(analysis.resume());return json(req,res,200,await analysis.repository.incidents({sessionId,severity,limit,cursor:url.searchParams.get('cursor')??undefined}));
@@ -152,7 +174,7 @@ export function createApi<R extends Storage = Repository>(
       const retryMatch=/^\/api\/incidents\/([0-9a-f-]{36})\/telegram\/retry$/.exec(path);
       if(retryMatch&&method==='POST'){await admin(req);await analysis.repository.retryNotification(retryMatch[1]);analysis.flushNotifications();return json(req,res,202,{ok:true});}
       const analysisMatch=/^\/api\/sessions\/([0-9a-f-]{36})\/analysis(?:\/(status))?$/.exec(path);
-      if(analysisMatch){await admin(req);const id=analysisMatch[1];await repo.session(id);if(method==='POST'&&!analysisMatch[2]){const body=await read(req);if(body.force!==undefined&&typeof body.force!=='boolean')throw new HttpError(400,'Неверный параметр повторного анализа');const job=await analysis.enqueue(id,body.force===true);return json(req,res,job.status==='completed'?200:202,job);}if(method==='GET'){const job=await analysis.repository.get(id);if(job&&(job.status==='queued'||job.status==='running'))analysis.schedule(job.id);analysis.flushNotifications();return json(req,res,200,analysisMatch[2]?{status:job?.status??'not_started',completedParts:job?.completedParts??0,totalParts:job?.totalParts??0,generation:job?.generation??0}:job);}throw new HttpError(405,'Метод не поддерживается');}
+      if(analysisMatch){await admin(req);const id=analysisMatch[1];await repo.session(id);if(method==='POST'&&!analysisMatch[2]){const body=await read(req);if(body.force!==undefined&&typeof body.force!=='boolean')throw new HttpError(400,'Неверный параметр повторного анализа');const ended=await repo.session(id);if(ended.endedAtMs!==null)await videos.enqueue(id);const job=await analysis.enqueue(id,body.force===true);return json(req,res,job.status==='completed'?200:202,job);}if(method==='GET'){const job=await analysis.repository.get(id);if(job&&(job.status==='queued'||job.status==='running'))analysis.schedule(job.id);analysis.flushNotifications();return json(req,res,200,analysisMatch[2]?{status:job?.status??'not_started',completedParts:job?.completedParts??0,totalParts:job?.totalParts??0,generation:job?.generation??0}:job);}throw new HttpError(405,'Метод не поддерживается');}
       if (path === "/api/admin/login" && method === "POST") {
         const b = await read(req);
         if (
@@ -465,9 +487,11 @@ export function createApi<R extends Storage = Repository>(
     handler,
     repo,
     analysis,
+    videos,
     close: async () => {
       closing=true;for(const cancel of leaveTimers)cancel();leaveTimers.clear();
       await analysis.close();
+      await videos.close();
       for (const set of subscribers.values()) for (const res of set) res.end();
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));

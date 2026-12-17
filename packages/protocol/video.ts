@@ -1,0 +1,1 @@
+export interface SessionVideo {sessionId:string;status:'queued'|'rendering'|'completed'|'failed';durationMs:number;renderedMs:number;width:number;height:number;fps:number;bytes:number|null;errorMessage:string|null;completedAt:number|null;}

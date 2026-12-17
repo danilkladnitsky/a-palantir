@@ -20,6 +20,7 @@ import type {
   SideState,
 } from "../../../../packages/protocol/index";
 import "./style.css";
+import {VideoPanel} from "./VideoPanel";
 import {AnalysisPanel,IncidentsPage,AnalysisSettings} from "./AnalysisPanel";
 function Login({ onLogin }: { onLogin: () => void }) {
   const [secret, setSecret] = useState(""),
@@ -953,6 +954,7 @@ function Viewer() {
           )}
         </aside>
       </div>
+      {id&&<VideoPanel sessionId={id}/>}
       {id&&<AnalysisPanel sessionId={id} onSeek={at=>void seek(Math.min(session?.durationMs??at,at),sessionRef.current,false)}/>}
     </main>
   );

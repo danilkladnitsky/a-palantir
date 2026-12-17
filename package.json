@@ -29,6 +29,7 @@
     "@sparticuz/chromium": "143.0.4",
     "@vercel/functions": "3.4.3",
     "ajv": "8.20.0",
+    "ffmpeg-static": "5.2.0",
     "grammy": "1.48.0",
     "openai": "6.39.0",
     "playwright-core": "1.57.0",
