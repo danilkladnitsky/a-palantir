@@ -30,6 +30,7 @@ export default defineConfig({
     },
   ],
   build: {
+    sourcemap: "hidden",
     outDir: resolve(root, "../../dist"),
     emptyOutDir: true,
     rollupOptions: {

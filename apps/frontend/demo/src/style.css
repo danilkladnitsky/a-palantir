@@ -1552,3 +1552,4 @@ footer button {
     min-height: 300px;
   }
 }
+.rings-service-screen{min-height:75vh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:48px 24px}.rings-service-screen section{max-width:620px}.rings-service-screen h1{font-size:40px;margin:18px 0}.rings-service-screen p{color:#8b8399;font-size:18px}.rings-service-screen button{margin:14px 8px}.rings-service-icon{display:inline-grid;place-items:center;width:88px;height:88px;font-size:64px;color:#8c75f8;background:#eee8ff;border-radius:28px}.rings-loading-orbit{width:64px;height:64px;border-radius:50%;border:6px solid #eee8ff;border-top-color:#8b70ff;animation:ring-spin .9s linear infinite}@keyframes ring-spin{to{transform:rotate(360deg)}}.simulate-rings{display:block;margin:18px 0}

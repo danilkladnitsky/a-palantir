@@ -10,7 +10,7 @@
   "functions": {
     "api/index.ts": {
       "maxDuration": 300,
-      "includeFiles": "node_modules/{@rrweb/replay/umd/replay.js,@sparticuz/chromium/bin/**,ffmpeg-static/ffmpeg}"
+      "includeFiles": "{.source-context/**,node_modules/{@rrweb/replay/umd/replay.js,@sparticuz/chromium/bin/**,ffmpeg-static/ffmpeg}}"
     }
   },
   "redirects": [

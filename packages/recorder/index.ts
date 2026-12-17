@@ -318,7 +318,7 @@ export function create(options: Options) {
   const requestPath = (url: string) => {
     try {
       const u = new URL(url, location.href);
-      return u.origin === location.origin && u.pathname === "/api/demo/action"
+      return u.origin === location.origin && ["/api/demo/action","/api/demo/rings"].includes(u.pathname)
         ? u.pathname
         : null;
     } catch {
@@ -343,6 +343,7 @@ export function create(options: Options) {
           init?.method ?? (input instanceof Request ? input.method : "GET")
         ).toUpperCase(),
         path,
+        stackTrace:(new Error("Инициатор запроса").stack??"").split("\n").filter(line=>line.includes(location.origin)||line.startsWith("Error")).slice(0,12).map(line=>line.replace(/([?#])[^\s):]+/g,"")).join("\n").slice(0,6000),
       });
       try {
         const res = await nativeFetch(input, init);

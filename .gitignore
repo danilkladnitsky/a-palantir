@@ -10,3 +10,6 @@ apps/frontend/public/recorder.js
 supabase/.temp/
 supabase/.branches/
 dist-api/
+
+.source-context/
+apps/frontend/public/recorder.js.map

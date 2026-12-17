@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { Repository } from "./repository.js";
 import type { Storage } from "./storage.js";
+import {VisitSearchService} from "./search/visit-search.service.js";
 import {VideoService} from "./video/video.service.js";
 import {validVideoShare} from "./video/video-links.js";
 import {AnalysisService} from "./analysis/analysis.service.js";
@@ -38,7 +39,8 @@ export function createApi<R extends Storage = Repository>(
     (process.env.ADMIN_SECRET || randomBytes(18).toString("base64url"));
   if (!options.secret && !process.env.ADMIN_SECRET)
     console.log("Local administrator password (this run only):", secret);
-  const analysis=new AnalysisService(repo,{provider:options.analysisProvider,defer:options.defer,cloud:options.cloud});
+  const searchAgent=new VisitSearchService(repo,{defer:options.defer});
+  const analysis=new AnalysisService(repo,{provider:options.analysisProvider,defer:options.defer,cloud:options.cloud,onComplete:id=>searchAgent.onAnalysisComplete(id)});
   const videos=new VideoService(repo,{defer:options.defer,cloud:options.cloud});
   const leaveTimers=new Set<()=>void>();let closing=false;
   const background=(work:Promise<unknown>)=>{const safe=work.catch(e=>console.error('Фоновая задача:',e instanceof Error?e.message:'Ошибка'));options.defer?.(safe);};
@@ -166,8 +168,17 @@ export function createApi<R extends Storage = Repository>(
         }
       }
       if(path==='/api/analysis/settings'&&method==='GET'){await admin(req);return json(req,res,200,{ai:analysis.settings(),telegram:await analysis.notifier.settings()});}
+      if(path==='/api/agent/chats'){
+        await admin(req);if(method==='GET')return json(req,res,200,{items:await searchAgent.repository.chats(),configured:searchAgent.configured});if(method==='POST')return json(req,res,201,await searchAgent.repository.createChat());throw new HttpError(405,'Метод не поддерживается');
+      }
+      if(path==='/api/agent/reindex'&&method==='POST'){await admin(req);background(searchAgent.refreshIndex());return json(req,res,202,{ok:true});}
+      const chatMatch=/^\/api\/agent\/chats\/([0-9a-f-]{36})\/messages$/.exec(path);
+      if(chatMatch){await admin(req);if(!await searchAgent.repository.thread(chatMatch[1]))throw new HttpError(404,'Чат не найден');if(method==='GET'){background(searchAgent.resume());return json(req,res,200,{items:await searchAgent.repository.messages(chatMatch[1])});}if(method==='POST'){const body=await read(req);if(typeof body.content!=='string'||!body.content.trim()||body.content.length>3000)throw new HttpError(400,'Сообщение должно содержать от 1 до 3000 символов');return json(req,res,202,await searchAgent.add(chatMatch[1],body.content.trim()));}throw new HttpError(405,'Метод не поддерживается');}
+      const searchResult=/^\/api\/agent\/messages\/([0-9a-f-]{36})\/(results|retry)$/.exec(path);
+      if(searchResult){await admin(req);if(searchResult[2]==='retry'&&method==='POST'){if(!await searchAgent.repository.retry(searchResult[1]))throw new HttpError(409,'Ответ уже выполняется или завершён');searchAgent.schedule(searchResult[1]);return json(req,res,202,{ok:true});}if(searchResult[2]==='results'&&method==='GET'){const offset=Number(url.searchParams.get('offset')??0);if(!Number.isSafeInteger(offset)||offset<0)throw new HttpError(400,'Неверная страница результатов');const result=await searchAgent.repository.resultPage(searchResult[1],offset);if(!result)throw new HttpError(404,'Сообщение не найдено');return json(req,res,200,result);}throw new HttpError(405,'Метод не поддерживается');}
+      if(path==='/api/incident-groups'&&method==='GET'){await admin(req);return json(req,res,200,{items:await analysis.repository.groups()});}
       if(path==='/api/incidents'&&method==='GET'){
-        await admin(req);const limit=Number(url.searchParams.get('limit')??50);if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw new HttpError(400,'Неверное число инцидентов');const severity=url.searchParams.get('severity')??undefined;if(severity&&!['info','low','medium','high','critical'].includes(severity))throw new HttpError(400,'Неверная важность');const sessionId=url.searchParams.get('sessionId')??undefined;if(sessionId&&!/^[0-9a-f-]{36}$/i.test(sessionId))throw new HttpError(400,'Неверный номер сессии');background(analysis.resume());return json(req,res,200,await analysis.repository.incidents({sessionId,severity,limit,cursor:url.searchParams.get('cursor')??undefined}));
+        await admin(req);const limit=Number(url.searchParams.get('limit')??50);if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw new HttpError(400,'Неверное число инцидентов');const severity=url.searchParams.get('severity')??undefined;if(severity&&!['info','low','medium','high','critical'].includes(severity))throw new HttpError(400,'Неверная важность');const sessionId=url.searchParams.get('sessionId')??undefined;if(sessionId&&!/^[0-9a-f-]{36}$/i.test(sessionId))throw new HttpError(400,'Неверный номер сессии');const groupId=url.searchParams.get('groupId')??undefined;if(groupId&&!/^[0-9a-f-]{36}$/i.test(groupId))throw new HttpError(400,'Неверная группа');background(analysis.resume());return json(req,res,200,await analysis.repository.incidents({sessionId,groupId,severity,limit,cursor:url.searchParams.get('cursor')??undefined}));
       }
       const imageMatch=/^\/api\/incidents\/([0-9a-f-]{36})\/screenshot$/.exec(path);
       if(imageMatch&&method==='GET'){await admin(req);const image=await analysis.repository.screenshot(imageMatch[1]);if(!image)throw new HttpError(404,'Скриншот ещё не готов или недоступен');res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});res.end(image);return;}
@@ -203,6 +214,10 @@ export function createApi<R extends Storage = Repository>(
           "replay_admin=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0",
         );
         return json(req, res, 200, { ok: true });
+      }
+      if(path==='/api/demo/rings'&&method==='POST'){
+        const body=await read(req);await new Promise(resolve=>setTimeout(resolve,700));
+        return json(req,res,body.fail===true?503:200,{ok:body.fail!==true,code:body.fail===true?'RINGS_UNAVAILABLE':'OK',message:body.fail===true?'Сервис «Кольца» не удалось загрузить. Попробуйте ещё раз.':'Сервис «Кольца» загружен'});
       }
       if (path === "/api/demo/action" && method === "POST") {
         const b = await read(req);
@@ -241,12 +256,7 @@ export function createApi<R extends Storage = Repository>(
         const limit = Number(url.searchParams.get("limit") ?? 50);
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
           throw new HttpError(400, "Неверный размер страницы");
-        return json(
-          req,
-          res,
-          200,
-          await repo.all(limit, url.searchParams.get("cursor") ?? undefined),
-        );
+        const page=await repo.all(limit,url.searchParams.get('cursor')??undefined);const summaries=await analysis.repository.summaries(page.items.map(s=>s.id));return json(req,res,200,{...page,items:page.items.map(s=>({...s,...summaries.get(s.id)}))});
       }
       const match =
         /^\/api\/sessions\/([0-9a-f-]{36})(?:\/(events|heartbeat|end|leave|chunk|live|network))?$/.exec(
@@ -488,9 +498,11 @@ export function createApi<R extends Storage = Repository>(
     repo,
     analysis,
     videos,
+    searchAgent,
     close: async () => {
       closing=true;for(const cancel of leaveTimers)cancel();leaveTimers.clear();
       await analysis.close();
+      await searchAgent.close();
       await videos.close();
       for (const set of subscribers.values()) for (const res of set) res.end();
       server.closeAllConnections();

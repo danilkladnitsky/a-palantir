@@ -5,7 +5,7 @@ export type Cursor = {
   height: number;
   visible: boolean;
 };
-export type NetworkStart = { requestId: string; method: string; path: string };
+export type NetworkStart = { requestId: string; method: string; path: string;stackTrace?:string };
 export type NetworkEnd = {
   requestId: string;
   durationMs: number;
@@ -31,6 +31,7 @@ export type Session = {
   durationMs: number;
   status: "live" | "ended" | "disconnected";
   checkpoints?: Checkpoint[];
+  analysisTitle?:string|null;analysisDescription?:string|null;analysisStatus?:string|null;incidentCount?:number;
 };
 export type Chunk = {
   startSeq: number;
@@ -97,9 +98,10 @@ export function validateBatch(value: any): RecordedEvent[] {
       (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].includes(
         e.event.method,
       ) ||
-        e.event.path !== "/api/demo/action")
+        !["/api/demo/action","/api/demo/rings"].includes(e.event.path))
     )
       throw new HttpError(400, "Invalid request metadata");
+    if(e.kind==='request_start'&&e.event.stackTrace!==undefined&&(typeof e.event.stackTrace!=='string'||e.event.stackTrace.length>6000))throw new HttpError(400,'Неверный стек вызова');
     if (
       e.kind === "request_end" &&
       (!integer(e.event.durationMs) ||

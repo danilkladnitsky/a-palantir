@@ -580,7 +580,8 @@ function Product({ history = false }: { history?: boolean }) {
     [info, setInfo] = useState(false),
     [network, setNetwork] = useState(""),
     [failNetwork, setFailNetwork] = useState(true),
-    [expanded, setExpanded] = useState(false);
+    [expanded, setExpanded] = useState(false),
+    [ringsState,setRingsState]=useState<"ready"|"loading"|"error">("ready");
   const selected = initialTasks.find((t) => t.id === params.id);
   const modal = selected || info;
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -617,6 +618,12 @@ function Product({ history = false }: { history?: boolean }) {
       setNetwork("error");
     }
   }
+  async function loadRings(simulateFailure:boolean){
+    setRingsState('loading');
+    try{const response=await fetch('/api/demo/rings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fail:simulateFailure})});
+      if(!response.ok){setRingsState('error');return;}setRingsState('ready');
+    }catch{setRingsState('error');}
+  }
   const values = categories.map((c, i) =>
     Math.min(
       100,
@@ -638,6 +645,7 @@ function Product({ history = false }: { history?: boolean }) {
     }),
     ...baseHistory,
   ];
+  if(ringsState!=='ready')return <main className="rings-service-screen" aria-busy={ringsState==='loading'}>{ringsState==='loading'?<><div className="rings-loading-orbit"/><h1>Загружаем сервис «Кольца»…</h1><p>Подождите немного</p></>:<section role="alert"><span className="rings-service-icon">ϟ</span><p className="eyebrow">СЕРВИС «КОЛЬЦА»</p><h1>Не удалось загрузить</h1><p>Попробуйте ещё раз.</p><button className="primary" onClick={()=>void loadRings(false)}>Попробовать ещё раз</button><button className="secondary" onClick={()=>setRingsState('ready')}>Вернуться к Кольцам</button></section>}</main>;
   return (
     <main className={"product-page " + (history ? "history-page" : "")}>
       <div className="page-heading">
@@ -820,6 +828,7 @@ function Product({ history = false }: { history?: boolean }) {
             {expanded && (
               <div>
                 <p>Проверьте, как действия и запросы появляются в записи.</p>
+                <button className="primary simulate-rings" onClick={()=>void loadRings(true)}>Симулировать ошибку загрузки «Колец»</button>
                 <label className="private">
                   Приватная заметка
                   <input

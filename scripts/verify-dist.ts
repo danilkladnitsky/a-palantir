@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { mkdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { chromium } from "@playwright/test";
+import { ProjectSourceTool } from "../apps/api/analysis/project-source.tool";
 import { createApi } from "../apps/api/server";
 const path = resolve("data/dist-check.sqlite"),
   secret = "dist-only-validation";
@@ -74,6 +75,10 @@ try {
     fullPage: true,
   });
   await demo.getByRole("button", { name: /Сказать спасибо/ }).click();
+  await demo.getByRole("button",{name:"Симулировать ошибку загрузки «Колец»"}).click();
+  await demo.getByRole("heading",{name:"Не удалось загрузить"}).waitFor();
+  await demo.getByRole("button",{name:"Попробовать ещё раз",exact:true}).click();
+  await demo.getByRole("heading",{name:"Кольца",exact:true}).waitFor();
   await demo.evaluate(() => window.demoRecorder.stop());
   await admin.getByText("Архив", { exact: true }).waitFor();
   await api.close();
@@ -93,6 +98,12 @@ try {
   const s = api.repo.session(id);
   const events = api.repo.events(id, 1, s.lastSeq);
   assert(!JSON.stringify(events).includes("DIST-PRIVATE-SENTINEL"));
+  const ringRequest=events.find(e=>e.kind==='request_start'&&e.event.path==='/api/demo/rings');
+  const source=new ProjectSourceTool(),matches=source.stack(ringRequest?.event.stackTrace??'');
+  assert(matches.some(m=>m.method==='source_map'&&m.filePath.endsWith('demo/src/main.tsx')),'Real minified stack did not map to TSX');
+  assert(events.some(e=>e.kind==='request_end'&&e.event.status===503));
+  const asset=/src="([^"]+\.js)"/.exec(readFileSync('dist/demo/index.html','utf8'))![1];
+  assert.equal((await fetch('http://localhost:5173'+asset+'.map')).status,404,'Source map was exposed publicly');
   assert.equal(s.status, "ended");
   assert.equal(new Set(events.map((e) => e.seq)).size, events.length);
   for (let i = 0; i < events.length; i++) assert.equal(events[i].seq, i + 1);

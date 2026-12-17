@@ -20,6 +20,7 @@ import type {
   SideState,
 } from "../../../../packages/protocol/index";
 import "./style.css";
+import {SearchAgentPage} from "./SearchAgentPage";
 import {VideoPanel} from "./VideoPanel";
 import {AnalysisPanel,IncidentsPage,AnalysisSettings} from "./AnalysisPanel";
 function Login({ onLogin }: { onLogin: () => void }) {
@@ -206,8 +207,7 @@ function SessionList() {
                   <td>
                     <Link className="session-id" to={"/admin/sessions/" + s.id}>
                       <span className="session-icon">↗</span>
-                      {s.id.slice(0, 8)}
-                      <small>{s.id.slice(9, 23)}</small>
+                      <span className="visit-copy"><strong>{s.analysisTitle??s.id.slice(0,8)}</strong><small>{s.analysisDescription??s.id.slice(9,23)}</small>{s.incidentCount? <em>{s.incidentCount} инцидентов</em>:s.analysisStatus==='completed'?<em className="visit-clean">Без инцидентов</em>:null}</span>
                     </Link>
                   </td>
                   <td>{date(s.startedAtMs)}</td>
@@ -323,6 +323,7 @@ function normalized(events: RecordedEvent[], started: number) {
     });
 }
 function Viewer() {
+  const [videoSeek,setVideoSeek]=useState<{atMs:number;token:number}|null>(null);
   const { id } = useParams();
   const [search, setSearch] = useSearchParams();
   const [session, setSession] = useState<Session | null>(null),
@@ -954,8 +955,8 @@ function Viewer() {
           )}
         </aside>
       </div>
-      {id&&<VideoPanel sessionId={id}/>}
-      {id&&<AnalysisPanel sessionId={id} onSeek={at=>void seek(Math.min(session?.durationMs??at,at),sessionRef.current,false)}/>}
+      {id&&<VideoPanel sessionId={id} seekRequest={videoSeek}/>}
+      {id&&<AnalysisPanel sessionId={id} onSeek={at=>{setVideoSeek({atMs:at,token:Date.now()});if(!liveRef.current)void seek(Math.min(session?.durationMs??at,at),sessionRef.current,false);}}/>}
     </main>
   );
 }
@@ -978,6 +979,7 @@ function App() {
         <nav>
           <Link to="/admin/">Сессии</Link>
           <Link to="/admin/incidents">Инциденты</Link>
+          <Link to="/admin/agent">✦ Агент</Link>
           <Link to="/admin/settings">Настройки ИИ</Link>
           <a href="/demo/" target="_blank" rel="noreferrer">
             Демо ↗
@@ -1000,6 +1002,7 @@ function App() {
         <Route path="/admin/" element={<SessionList />} />
         <Route path="/admin/incidents" element={<IncidentsPage />} />
         <Route path="/admin/settings" element={<AnalysisSettings />} />
+        <Route path="/admin/agent" element={<SearchAgentPage />} />
         <Route path="/admin/sessions/:id" element={<Viewer />} />
         <Route path="*" element={<SessionList />} />
       </Routes>

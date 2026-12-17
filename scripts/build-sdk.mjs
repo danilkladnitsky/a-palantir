@@ -7,4 +7,5 @@ await build({
   globalName: "SessionReplay",
   target: "es2022",
   minify: true,
+  sourcemap: "external",
 });
