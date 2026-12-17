@@ -21,6 +21,7 @@ import type {
 } from "../../../../packages/protocol/index";
 import "./style.css";
 import {SearchAgentPage} from "./SearchAgentPage";
+import {BreakdownPanel} from "./BreakdownPanel";
 import {VideoPanel} from "./VideoPanel";
 import {AnalysisPanel,IncidentsPage,AnalysisSettings} from "./AnalysisPanel";
 function Login({ onLogin }: { onLogin: () => void }) {
@@ -956,6 +957,7 @@ function Viewer() {
         </aside>
       </div>
       {id&&<VideoPanel sessionId={id} seekRequest={videoSeek}/>}
+      {id&&<BreakdownPanel sessionId={id}/>}
       {id&&<AnalysisPanel sessionId={id} onSeek={at=>{setVideoSeek({atMs:at,token:Date.now()});if(!liveRef.current)void seek(Math.min(session?.durationMs??at,at),sessionRef.current,false);}}/>}
     </main>
   );

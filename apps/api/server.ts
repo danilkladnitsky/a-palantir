@@ -10,8 +10,9 @@ import { resolve } from "node:path";
 import { Repository } from "./repository.js";
 import type { Storage } from "./storage.js";
 import {VisitSearchService} from "./search/visit-search.service.js";
+import {BreakdownService} from "./breakdown/service.js";
 import {VideoService} from "./video/video.service.js";
-import {validVideoShare} from "./video/video-links.js";
+import {validVideoShare,validBreakdownShare} from "./video/video-links.js";
 import {AnalysisService} from "./analysis/analysis.service.js";
 import type {LLMProvider} from "./analysis/incident-analysis.agent.js";
 import {
@@ -40,8 +41,9 @@ export function createApi<R extends Storage = Repository>(
   if (!options.secret && !process.env.ADMIN_SECRET)
     console.log("Local administrator password (this run only):", secret);
   const searchAgent=new VisitSearchService(repo,{defer:options.defer});
-  const analysis=new AnalysisService(repo,{provider:options.analysisProvider,defer:options.defer,cloud:options.cloud,onComplete:id=>searchAgent.onAnalysisComplete(id)});
-  const videos=new VideoService(repo,{defer:options.defer,cloud:options.cloud});
+  const analysis=new AnalysisService(repo,{provider:options.analysisProvider,defer:options.defer,cloud:options.cloud,onComplete:id=>{void searchAgent.onAnalysisComplete(id);void breakdowns.schedule(id);}});
+  const breakdowns=new BreakdownService(repo,{defer:options.defer,cloud:options.cloud});
+  const videos=new VideoService(repo,{defer:options.defer,cloud:options.cloud,onComplete:id=>breakdowns.schedule(id)});
   const leaveTimers=new Set<()=>void>();let closing=false;
   const background=(work:Promise<unknown>)=>{const safe=work.catch(e=>console.error('Фоновая задача:',e instanceof Error?e.message:'Ошибка'));options.defer?.(safe);};
   const onEnded=async(id:string)=>{try{await videos.enqueue(id);}catch(e){console.error('Не удалось поставить видео в очередь');}if(analysis.configured){try{await analysis.enqueue(id);}catch(e){console.error('Не удалось поставить сессию в очередь анализа:',e instanceof Error?e.message:'Ошибка');}}};
@@ -150,7 +152,18 @@ export function createApi<R extends Storage = Repository>(
       }
       if(path==='/api/internal/video/run'&&method==='POST'){
         const expected=process.env.AI_WORKER_SECRET;if(!expected||hash(req.headers.authorization??'')!==hash('Bearer '+expected))throw new HttpError(403,'Нет доступа к обработчику видео');
-        const body=await read(req);if(body.id){if(typeof body.id!=='string'||!/^[0-9a-f-]{36}$/i.test(body.id))throw new HttpError(400,'Неверный номер визита');videos.schedule(body.id);}else background(videos.resume());return json(req,res,202,{ok:true});
+        const body=await read(req);if(body.id){if(typeof body.id!=='string'||!/^[0-9a-f-]{36}$/i.test(body.id))throw new HttpError(400,'Неверный номер визита');videos.schedule(body.id);}else {background(videos.resume());background(breakdowns.resume());}return json(req,res,202,{ok:true});
+      }
+      if(path==='/api/internal/breakdown/run'&&method==='POST'){
+        const expected=process.env.AI_WORKER_SECRET;if(!expected||hash(req.headers.authorization??'')!==hash('Bearer '+expected))throw new HttpError(403,'Нет доступа к сборке видеоразбора');const body=await read(req);if(body.id){if(typeof body.id!=='string'||!/^[0-9a-f-]{36}$/i.test(body.id))throw new HttpError(400,'Неверный номер визита');background(breakdowns.schedule(body.id));}else background(breakdowns.resume());return json(req,res,202,{ok:true});
+      }
+      const breakdownMatch=/^\/api\/sessions\/([0-9a-f-]{36})\/breakdown(?:\/(file|watch|retry))?$/.exec(path);
+      if(breakdownMatch){const id=breakdownMatch[1],action=breakdownMatch[2],token=url.searchParams.get('token')??'',shared=(action==='file'||action==='watch')&&validBreakdownShare(id,token);if(!shared)await admin(req);await repo.session(id);
+        if(method==='POST'&&action==='retry'){await breakdowns.repository.retry(id);background(breakdowns.schedule(id));return json(req,res,202,{ok:true});}if(method!=='GET')throw new HttpError(405,'Метод не поддерживается');
+        const row=await breakdowns.repository.raw(id),video=row?breakdowns.repository.map(row):null;
+        if(!action){background(breakdowns.resume());return json(req,res,200,{configured:breakdowns.configured,video,previousReady:!!row?.object_path,plan:row?.plan_json?JSON.parse(row.plan_json):null,generation:Number(row?.generation??0)});}
+        if(action==='file'){if(!row?.object_path)throw new HttpError(409,'Видеоразбор ещё не готов');res.writeHead(302,{'Location':await breakdowns.signedUrl(id),'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'});res.end();return;}
+        const file=`/api/sessions/${id}/breakdown/file`+(shared?'?token='+encodeURIComponent(token):'');res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'});res.end(`<!doctype html><html lang="ru"><head><meta charset="utf-8">${video?.status==='completed'?'':'<meta http-equiv="refresh" content="15">'}<title>Видеоразбор визита</title></head><body style="font:18px Arial;background:#f5f3fb;margin:30px"><h1>Видеоразбор визита</h1><p>${video?.status==='completed'?'Готово':video?.status==='failed'?'Ошибка сборки. Повтор доступен в админке.':'Собирается автоматически после анализа и полной записи.'}</p>${row?.object_path?`<video controls playsinline style="width:100%;max-height:85vh" src="${file}"></video><p><a href="${file}">Скачать видеоразбор MP4</a></p>`:''}</body></html>`);return;
       }
       const videoMatch=/^\/api\/sessions\/([0-9a-f-]{36})\/video(?:\/(file|watch|retry))?$/.exec(path);
       if(videoMatch){const id=videoMatch[1],action=videoMatch[2],shared=(action==='file'||action==='watch')&&validVideoShare(id,url.searchParams.get('token')??'');if(!shared)await admin(req);await repo.session(id);
@@ -504,6 +517,7 @@ export function createApi<R extends Storage = Repository>(
       await analysis.close();
       await searchAgent.close();
       await videos.close();
+      await breakdowns.close();
       for (const set of subscribers.values()) for (const res of set) res.end();
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
